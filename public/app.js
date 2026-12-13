@@ -708,11 +708,13 @@ function startRoom(code, name, color) {
   let ytPlayAt = 0, ytAutoMuted = false;
   // Taps inside the YouTube frame can't be seen directly, but the page loses focus to the frame.
   // We grab focus back each time so every tap shows up. Pauses only count if someone tapped the video.
-  let ytTapAt = 0;
+  let ytTapAt = -1e9;
+  // Touches on the built-in video player (direct links) count as touching the video too.
+  document.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".player-frame")) ytTapAt = performance.now(); }, true);
   window.addEventListener("blur", () => {
     setTimeout(() => {
       const f = document.activeElement;
-      if (f && f.tagName === "IFRAME" && f.closest && f.closest("#ytWrap")) {
+      if (f && f.tagName === "IFRAME" && f.closest && f.closest(".player-frame")) {
         ytTapAt = performance.now();
         setTimeout(() => { try { if (document.activeElement === f) window.focus(); } catch {} }, 300);
       }
@@ -1042,8 +1044,10 @@ function startRoom(code, name, color) {
       const thr = advancing ? 1.5 : 0.5; // when paused, any slider move counts
       if (Math.abs(jump) > thr && Math.abs(cur - expected()) > thr) {
         lastCur = cur;
-        userAction("seek", cur);
-        return;
+        // Only a real slider drag counts: someone must have touched the video recently.
+        // Otherwise it's the player jumping by itself (e.g. a phone undoing a resync) - never broadcast that.
+        if (now - ytTapAt < 8000 || document.pictureInPictureElement) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
+        dbg(`ignored untouched jump to ${cur.toFixed(1)}`);
       }
     }
     lastCur = cur;
