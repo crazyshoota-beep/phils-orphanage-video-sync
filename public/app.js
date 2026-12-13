@@ -123,6 +123,7 @@ function openCreate(type = "temp") {
   $("#crName").value = "";
   const maker = me && me.isMaker;
   $("#crPerm").hidden = !maker;
+  $("#crOfficialBtn").hidden = !(me && me.isCreator);
   setCrType(maker ? type : "temp");
   setTimeout(() => $("#crName").focus(), 50);
 }
@@ -150,12 +151,33 @@ function setCrType(t) {
       return;
     }
     if (!name) { $("#crErr").textContent = "Permanent rooms need a name."; return; }
-    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, accent: crAccent }) });
+    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, accent: crAccent, official: crType === "official" }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { $("#crErr").textContent = j.error || "Couldn't create the room."; return; }
-    location.href = `/r/${j.code}`;
+    location.href = `/r/${j.code}` + (crType === "official" ? "?edit=1" : "");
   });
 })();
+
+// Shrink an image in the browser before uploading (like Discord does).
+async function shrinkImage(file, kind) {
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const c = document.createElement("canvas");
+  if (kind === "icon") {
+    const s = Math.min(img.width, img.height), size = 256;
+    c.width = c.height = size;
+    c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+  } else {
+    const scale = Math.min(1, 1920 / img.width);
+    c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  }
+  URL.revokeObjectURL(img.src);
+  for (const q of [0.85, 0.75, 0.6, 0.45]) {
+    const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", q));
+    if (blob.size <= (kind === "icon" ? 280 : 1700) * 1024) return blob;
+  }
+  throw new Error("Couldn't make that image small enough.");
+}
 
 // ---------- Official rooms drop-down (top bar, every page) ----------
 (function officialMenu() {
@@ -166,7 +188,9 @@ function setCrType(t) {
     if (!rooms.length) { list.innerHTML = "<div class='note' style='padding:10px 16px'>No official rooms yet.</div>"; return; }
     for (const r of rooms) {
       const a = document.createElement("a"); a.href = `/r/${r.code}`; a.className = "off-item";
-      const dot = document.createElement("span"); dot.className = "off-dot"; dot.style.background = r.accent || "var(--accent)"; dot.style.boxShadow = `0 0 8px ${r.accent || "transparent"}`;
+      let dot;
+      if (r.icon) { dot = document.createElement("img"); dot.src = r.icon; dot.alt = ""; dot.className = "off-icon"; dot.style.boxShadow = `0 0 0 1px ${r.accent || "#333"}`; }
+      else { dot = document.createElement("span"); dot.className = "off-dot"; dot.style.background = r.accent || "var(--accent)"; dot.style.boxShadow = `0 0 8px ${r.accent || "transparent"}`; }
       const name = document.createElement("span"); name.className = "off-name"; name.textContent = r.name;
       const info = document.createElement("span"); info.className = "off-info"; info.textContent = r.viewers ? `${r.viewers} watching` : r.nowPlaying ? "▶" : "";
       a.append(dot, name, info);
@@ -235,6 +259,7 @@ function renderChannels() {
     if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
     if (r.accent) { a.classList.add("neon"); setNeon(a, r.accent, r.glow || 30); }
     const top = document.createElement("div"); top.className = "rc-top";
+    if (r.icon) { const ic = document.createElement("img"); ic.src = r.icon; ic.alt = ""; ic.className = "rc-icon"; top.append(ic); }
     const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
     const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
     if (r.accent && r.type === "official") tag.style.color = r.accent;
@@ -513,7 +538,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "", roomGlow = 30, makersCanAdd = false;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "", roomGlow = 30, makersCanAdd = false, roomIconUrl = null, roomBgUrl = null;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -526,6 +551,7 @@ function startRoom(code, name, color) {
   const isStaff = () => isTop() || myRole() === "mod";
   const canControl = () => !!settings.openPlayback || isStaff() || myRole() === "temp"; // play, pause, scrub, pick from playlist
   const canEdit = () => (roomType === "official" ? isTop() : !!settings.openPlayback || isStaff()); // add, remove, reorder
+  const canManage = () => (roomType === "official" ? !!(me && me.isCreator) : isTop()); // edit/delete the room itself
   const canAdd = () => canEdit() || (makersCanAdd && !!me && !!me.isMaker); // approved people can add in Entertainment
   const suppress = (ms = 1200) => { suppressUntil = performance.now() + ms; };
   const suppressed = () => performance.now() < suppressUntil;
@@ -585,6 +611,8 @@ function startRoom(code, name, color) {
         setNeon(document.body, m.accent || "", m.glow || 30);
         document.body.classList.toggle("room-neon", !!m.accent);
         roomAccent = m.accent || "";
+        roomIconUrl = m.icon || null; roomBgUrl = m.bg || null;
+        showRoomImages();
         roomGlow = m.glow || 30;
         // Official rooms tint the buttons with their own colour.
         if (roomType === "official" && m.accent) {
@@ -1073,7 +1101,7 @@ function startRoom(code, name, color) {
     $("#openPlayback").disabled = !isTop();
     $("#anyoneShares").checked = !!settings.anyoneShares;
     $("#anyoneShares").disabled = !isTop();
-    $("#closeRoom").hidden = !isTop();
+    $("#closeRoom").hidden = !canManage();
     $("#closeRoom").textContent = roomType === "temp" ? "Close room" : "Delete room";
     const canShare = isStaff() || !!settings.anyoneShares;
     $("#copyLink").hidden = !canShare;
@@ -1122,7 +1150,8 @@ function startRoom(code, name, color) {
   }, true);
 
   function renderNeon() {
-    const show = roomType !== "temp" && isTop();
+    renderImages();
+    const show = roomType !== "temp" && canManage();
     $("#neonSettings").hidden = !show;
     if (!show) return;
     const box = $("#roomNeon");
@@ -1143,6 +1172,37 @@ function startRoom(code, name, color) {
     $("#neonGlow").disabled = !roomAccent;
   }
 
+  // Official room icon + background
+  function showRoomImages() {
+    const ic = $("#roomIcon");
+    ic.hidden = !roomIconUrl; if (roomIconUrl) ic.src = roomIconUrl;
+    if (roomBgUrl) {
+      document.querySelector(".bg-photo").style.background = `#0b0d10 url("${roomBgUrl}") center / cover no-repeat`;
+      document.querySelector(".scene").style.opacity = 0.3;
+    } else applyTheme();
+  }
+  function renderImages() {
+    const show = roomType === "official" && canManage();
+    $("#imgSettings").hidden = !show;
+    if (!show) return;
+    $("#iconPrev").style.backgroundImage = roomIconUrl ? `url("${roomIconUrl}")` : "";
+    $("#bgPrev").style.backgroundImage = roomBgUrl ? `url("${roomBgUrl}")` : "";
+    $("#iconRemove").disabled = !roomIconUrl; $("#bgRemove").disabled = !roomBgUrl;
+  }
+  async function uploadImage(kind, file) {
+    $("#imgErr").textContent = "";
+    try {
+      const blob = file ? await shrinkImage(file, kind) : null;
+      const r = await fetch(`/api/rooms/${code}/${kind}`, { method: file ? "POST" : "DELETE", headers: file ? { "Content-Type": "image/jpeg" } : {}, body: blob });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) $("#imgErr").textContent = j.error || "Upload failed.";
+    } catch (e) { $("#imgErr").textContent = e.message || "That image couldn't be used."; }
+  }
+  $("#iconFile").onchange = (e) => { if (e.target.files[0]) uploadImage("icon", e.target.files[0]); e.target.value = ""; };
+  $("#bgFile").onchange = (e) => { if (e.target.files[0]) uploadImage("bg", e.target.files[0]); e.target.value = ""; };
+  $("#iconRemove").onclick = () => uploadImage("icon", null);
+  $("#bgRemove").onclick = () => uploadImage("bg", null);
+
   // Edit room box (name, neon colour, brightness)
   $("#btnEdit").onclick = () => { $("#editModal").hidden = false; renderNeon(); $("#roomNameInput").value = roomName; };
   const closeEdit = () => { if (document.activeElement === $("#roomNameInput")) $("#roomNameInput").blur(); $("#editModal").hidden = true; };
@@ -1152,8 +1212,8 @@ function startRoom(code, name, color) {
   let savedName = null;
   function renderRoomName() {
     renderNeon();
-    $("#btnEdit").hidden = !isTop();
-    if (isTop() && new URLSearchParams(location.search).get("edit") === "1") {
+    $("#btnEdit").hidden = !canManage();
+    if (canManage() && new URLSearchParams(location.search).get("edit") === "1") {
       history.replaceState(null, "", location.pathname);
       $("#btnEdit").click();
     }
@@ -1172,7 +1232,7 @@ function startRoom(code, name, color) {
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
     const input = $("#roomNameInput");
     if (document.activeElement !== input) input.value = roomName;
-    input.disabled = !isTop();
+    input.disabled = !canManage();
     input.placeholder = isTop() ? "Give this room a name" : "Only the warden can rename the room";
   }
   $("#roomNameInput").addEventListener("change", (e) => send({ type: "rename_room", name: e.target.value }));

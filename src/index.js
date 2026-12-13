@@ -116,6 +116,8 @@ async function ensureOfficialRooms(env) {
     await reg.addRoom({ code: o.code, name: o.name, type: "official", theme: "", accent: o.accent, glow: 30, createdBy: "Video Sync", createdById: null, createdAt: Date.now() });
   }
 }
+const MAX_OFFICIAL = 10;
+const IMG_LIMITS = { icon: 300 * 1024, bg: 1800 * 1024 }; // after the browser shrinks them
 const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
 
 // Returns { uid, setCookie } — creates a guest account the first time someone visits.
@@ -254,6 +256,7 @@ async function handleInteraction(request, env, url) {
       const code = String(opt("room") || "").toLowerCase().trim();
       const rooms = await reg.rooms();
       if (!rooms[code]) return reply("No permanent room with that code. Use /sync rooms to see them.");
+      if (rooms[code].type === "official" && !callerIsCreator) return reply("Only the creators can delete official rooms.");
       await env.ROOMS.get(env.ROOMS.idFromName(code)).closeRoom("An admin");
       await reg.removeRoom(code);
       return reply(`🗑️ Deleted **${rooms[code].name}**.`);
@@ -282,7 +285,8 @@ export default {
       const headers = new Headers(request.headers);
       const admin = await isAdminAsync(env, profile);
       const maker = admin || (await rolesFor(env, uid, profile)).isMaker;
-      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin, maker })));
+      const creator = isAdminProfile(env, profile);
+      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin, maker, creator })));
       headers.set("X-Room", code);
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(request, { headers }));
     }
@@ -374,7 +378,7 @@ export default {
       await ensureOfficialRooms(env);
       const list = Object.values(await registry(env).rooms());
       const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
-      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30 }));
+      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30, icon: r.iconV ? `/api/img/${r.code}/icon?v=${r.iconV}` : null }));
       const rank = (r) => { const i = OFFICIAL_ROOMS.findIndex((o) => o.code === r.code); return i === -1 ? 999 : i; };
       out.sort((a, b) => {
         if (a.type !== b.type) return a.type === "official" ? -1 : 1;
@@ -392,14 +396,49 @@ export default {
       const body = await request.json().catch(() => ({}));
       const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
       if (!name) return json({ error: "Give the room a name." }, { status: 400 });
-      const type = body.official && roles.isAdmin ? "official" : "saved";
+      const isCreator = isAdminProfile(env, profile);
+      const type = body.official && isCreator ? "official" : "saved";
+      if (type === "official") {
+        const count = Object.values(await registry(env).rooms()).filter((r) => r.type === "official").length;
+        if (count >= MAX_OFFICIAL) return json({ error: `There can be at most ${MAX_OFFICIAL} official rooms. Delete one first.` }, { status: 400 });
+      }
       if (type === "saved" && !/^#[0-9a-f]{6}$/i.test(body.accent || "")) body.accent = "#00e5ff";
       const theme = type === "official" ? String(body.theme || "").slice(0, 40) : "";
       const accent = /^#[0-9a-f]{6}$/i.test(body.accent || "") ? body.accent.toLowerCase() : "";
       const code = `${slugify(name)}-${Math.random().toString(36).slice(2, 6)}`;
-      await env.ROOMS.get(env.ROOMS.idFromName(code)).init({ code, type, name, theme, accent, hostId: uid, hostName: profile.name });
+      // Official rooms have no single warden (admins act as wardens there).
+      await env.ROOMS.get(env.ROOMS.idFromName(code)).init({ code, type, name, theme, accent, hostId: type === "official" ? null : uid, hostName: profile.name });
       await registry(env).addRoom({ code, name, type, theme, accent, createdBy: profile.name, createdById: uid, createdAt: Date.now() });
       return json({ ok: true, code });
+    }
+
+    // ---- official room images ----
+    const im = path.match(/^\/api\/img\/([a-z0-9-]{3,32})\/(icon|bg)$/);
+    if (im && request.method === "GET") {
+      const img = await registry(env).getImage(im[1], im[2]);
+      if (!img) return new Response("Not found", { status: 404 });
+      return new Response(img.data, { headers: { "Content-Type": img.type, "Cache-Control": "public, max-age=31536000, immutable" } });
+    }
+    const up = path.match(/^\/api\/rooms\/([a-z0-9-]{3,32})\/(icon|bg)$/);
+    if (up && (request.method === "POST" || request.method === "DELETE")) {
+      const uid = await readSession(env, request);
+      const profile = uid ? await userStub(env, uid).getProfile() : null;
+      if (!uid || !isAdminProfile(env, profile)) return json({ error: "Only the creators can change official room images." }, { status: 403 });
+      const [, code, kind] = up;
+      const rooms = await registry(env).rooms();
+      if (!rooms[code] || rooms[code].type !== "official") return json({ error: "That isn't an official room." }, { status: 400 });
+      let version = 0;
+      if (request.method === "POST") {
+        const type = (request.headers.get("Content-Type") || "").split(";")[0];
+        if (!/^image\/(jpeg|png|webp)$/.test(type)) return json({ error: "Use a JPG, PNG or WebP image." }, { status: 400 });
+        const data = await request.arrayBuffer();
+        if (data.byteLength > IMG_LIMITS[kind]) return json({ error: `That image is too big (max ${Math.round(IMG_LIMITS[kind] / 1024)} KB).` }, { status: 400 });
+        version = await registry(env).setImage(code, kind, data, type);
+      } else {
+        await registry(env).deleteImage(code, kind);
+      }
+      await env.ROOMS.get(env.ROOMS.idFromName(code)).setImageVersion(kind, version);
+      return json({ ok: true, version });
     }
 
     // ---- admin ----
@@ -446,6 +485,8 @@ export default {
       if (path === "/api/admin/delete-room") {
         const code = String(body.code || "").toLowerCase();
         if (!ROOM_RE.test(code)) return json({ error: "Bad room." }, { status: 400 });
+        const r = (await registry(env).rooms())[code];
+        if (r && r.type === "official" && !isAdminProfile(env, profile)) return json({ error: "Only the creators can delete official rooms." }, { status: 403 });
         await env.ROOMS.get(env.ROOMS.idFromName(code)).closeRoom("An admin");
         await registry(env).removeRoom(code);
         return json({ ok: true });
@@ -617,11 +658,28 @@ export class User extends DurableObject {
 export class Registry extends DurableObject {
   async rooms() { return (await this.ctx.storage.get("rooms")) || {}; }
   async addRoom(r) { const rooms = await this.rooms(); rooms[r.code] = r; await this.ctx.storage.put("rooms", rooms); }
-  async removeRoom(code) { const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms); }
+  async removeRoom(code) {
+    const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms);
+    await this.ctx.storage.delete(["img:" + code + ":icon", "img:" + code + ":bg"]);
+  }
   async setAccent(code, accent, glow) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].accent = accent; rooms[code].glow = glow; await this.ctx.storage.put("rooms", rooms); } }
   async renameRoom(code, name) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].name = name; await this.ctx.storage.put("rooms", rooms); } }
   async flag(k) { return !!(await this.ctx.storage.get("flag:" + k)); }
   async setFlag(k) { await this.ctx.storage.put("flag:" + k, true); }
+  // Official room images (small: icons ~30 KB, backgrounds ~300 KB).
+  async setImage(code, kind, data, type) {
+    const v = Date.now();
+    await this.ctx.storage.put("img:" + code + ":" + kind, { data, type, v });
+    const rooms = await this.rooms();
+    if (rooms[code]) { rooms[code][kind + "V"] = v; await this.ctx.storage.put("rooms", rooms); }
+    return v;
+  }
+  async getImage(code, kind) { return (await this.ctx.storage.get("img:" + code + ":" + kind)) || null; }
+  async deleteImage(code, kind) {
+    await this.ctx.storage.delete("img:" + code + ":" + kind);
+    const rooms = await this.rooms();
+    if (rooms[code]) { delete rooms[code][kind + "V"]; await this.ctx.storage.put("rooms", rooms); }
+  }
   async makers() { return (await this.ctx.storage.get("makers")) || {}; }
   async isMaker(uid) { return !!(await this.makers())[uid]; }
   async setMaker(uid, on) { const m = await this.makers(); if (on) m[uid] = true; else delete m[uid]; await this.ctx.storage.put("makers", m); }
@@ -678,6 +736,8 @@ export class Room extends DurableObject {
       this.code = (await this.ctx.storage.get("code")) || null;
       this.theme = (await this.ctx.storage.get("theme")) || "";
       this.accent = (await this.ctx.storage.get("accent")) || "";
+      this.iconV = (await this.ctx.storage.get("iconV")) || 0;
+      this.bgV = (await this.ctx.storage.get("bgV")) || 0;
       const g = await this.ctx.storage.get("glow");
       this.glow = typeof g === "number" ? g : 30; // neon brightness, 5-100%
     });
@@ -689,7 +749,7 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(server);
     let who = {};
     try { who = JSON.parse(decodeURIComponent(request.headers.get("X-User") || "")); } catch {}
-    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, admin: !!who.admin, maker: !!who.maker, joinedAt: Date.now() });
+    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, admin: !!who.admin, maker: !!who.maker, creator: !!who.creator, joinedAt: Date.now() });
     const code = request.headers.get("X-Room");
     if (code && code !== this.code) { this.code = code; await this.ctx.storage.put("code", code); }
     return new Response(null, { status: 101, webSocket: client });
@@ -720,6 +780,11 @@ export class Room extends DurableObject {
   async getName() {
     return this.closed ? "" : this.roomName;
   }
+  async setImageVersion(kind, v) {
+    if (kind === "icon") this.iconV = v; else this.bgV = v;
+    await this.ctx.storage.put(kind + "V", v);
+    this.broadcast(this.snapshot());
+  }
   async getInfo() {
     const playing = !!this.mediaKey() && this.state.playing;
     return { alive: this.type !== "temp" || !!this.hostId, name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, glow: this.glow, playing, title: this.state.title, viewers: this.users().length };
@@ -740,7 +805,7 @@ export class Room extends DurableObject {
     // Start fresh: if anyone opens this link again it's a brand-new everyday room.
     this.state = { kind: "youtube", videoId: null, url: null, ref: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
     this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = "";
-    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.accent = ""; this.code = null;
+    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.accent = ""; this.code = null; this.iconV = 0; this.bgV = 0;
     if (wasPermanent && code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).removeRoom(code).catch(() => {});
   }
   // Everyday rooms: stay open while the warden or any mod is here; 5 minutes after the last one leaves, they close.
@@ -773,6 +838,11 @@ export class Room extends DurableObject {
       if (a && a.id === id && a.admin && !a.kicked) return true;
     }
     return false;
+  }
+  // Can this person change the room itself (name, colours, images, delete)?
+  // Official rooms: creators only. Other rooms: the warden or an admin.
+  canManage(a) {
+    return this.type === "official" ? !!a.creator : this.isTop(a.id);
   }
   // The warden, or a site admin (admins are wardens everywhere).
   isTop(id) {
@@ -815,6 +885,8 @@ export class Room extends DurableObject {
       theme: this.theme,
       accent: this.accent,
       glow: this.glow,
+      icon: this.iconV && this.code ? `/api/img/${this.code}/icon?v=${this.iconV}` : null,
+      bg: this.bgV && this.code ? `/api/img/${this.code}/bg?v=${this.bgV}` : null,
       serverTime: Date.now(),
     };
   }
@@ -1048,7 +1120,7 @@ export class Room extends DurableObject {
       }
 
       case "set_accent": {
-        if (this.type === "temp" || !this.isTop(a.id)) return;
+        if (this.type === "temp" || !this.canManage(a)) return;
         if ("accent" in msg) {
           if (msg.accent && !/^#[0-9a-f]{6}$/i.test(msg.accent)) return;
           this.accent = (msg.accent || "").toLowerCase(); // "" = neon off
@@ -1209,7 +1281,7 @@ export class Room extends DurableObject {
       }
 
       case "rename_room": {
-        if (!this.isTop(a.id)) return;
+        if (!this.canManage(a)) return;
         const name = String(msg.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
         if (name === this.roomName) return;
         this.roomName = name;
@@ -1248,8 +1320,8 @@ export class Room extends DurableObject {
       }
 
       case "close_room": {
-        // Warden (or a site admin): remove everyone and wipe the room.
-        if (!this.isTop(a.id)) return;
+        // Warden (or a site admin; creators for official rooms): remove everyone and wipe the room.
+        if (!this.canManage(a)) return;
         await this.closeRoom(a.name);
         return;
       }

@@ -185,7 +185,7 @@
       <div class="below-player">
         <div class="titles">
           <div class="np-title" id="npTitle">Nothing playing</div>
-          <div class="room-name"><span id="roomCode"></span></div>
+          <div class="room-name"><img id="roomIcon" class="room-icon" alt="" hidden /><span id="roomCode"></span></div>
           <div id="roomTypeNote" class="room-type"></div>
           <div id="wardenNotice" class="warden-notice" hidden></div>
         </div>
@@ -273,6 +273,7 @@
         <div class="seg" id="crType">
           <button type="button" data-t="temp" class="on">Everyday<small>Closes after the warden and mods leave</small></button>
           <button type="button" data-t="saved">Permanent<small>Stays on the site and the home page</small></button>
+          <button type="button" data-t="official" id="crOfficialBtn" hidden>Official<small>Creators only · add an icon and background after</small></button>
         </div>
         <div id="crAccentRow" hidden>
           <div class="field-label">Neon border colour</div>
@@ -296,6 +297,23 @@
         <div class="field-label">Neon border</div>
         <div class="swatches" id="roomNeon"></div>
         <label class="range-row">Brightness <input type="range" id="neonGlow" min="5" max="100" step="5" value="30" /> <span id="neonGlowVal">30%</span></label>
+      </div>
+      <div id="imgSettings" hidden>
+        <div class="img-row">
+          <div class="img-prev icon" id="iconPrev"></div>
+          <div class="img-side">
+            <div class="field-label">Icon <span class="note">square, shown 256×256</span></div>
+            <div class="img-btns"><label class="ctl file-btn">Upload<input type="file" id="iconFile" accept="image/png,image/jpeg,image/webp" hidden /></label><button type="button" class="ctl" id="iconRemove">Remove</button></div>
+          </div>
+        </div>
+        <div class="img-row">
+          <div class="img-prev bg" id="bgPrev"></div>
+          <div class="img-side">
+            <div class="field-label">Background <span class="note">wide image, faded behind the room</span></div>
+            <div class="img-btns"><label class="ctl file-btn">Upload<input type="file" id="bgFile" accept="image/png,image/jpeg,image/webp" hidden /></label><button type="button" class="ctl" id="bgRemove">Remove</button></div>
+          </div>
+        </div>
+        <p class="err" id="imgErr"></p>
       </div>
       <p class="note">Changes save straight away and everyone in the room sees them.</p>
       <div class="modal-actions"><button type="button" class="btn-solid" id="editDone">Done</button></div>

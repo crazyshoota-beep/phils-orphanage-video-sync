@@ -437,3 +437,20 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .edit-card { gap: 16px; }
 .edit-card .note { margin: 0; font-size: 12px; }
 .edit-link { text-decoration: none; color: var(--text); font-size: 12.5px; }
+
+/* ---------- Official room images ---------- */
+#imgSettings { display: grid; gap: 12px; }
+.img-row { display: flex; gap: 14px; align-items: center; }
+.img-prev { flex: none; background: #222 center / cover no-repeat; border: 1px solid #333; }
+.img-prev.icon { width: 56px; height: 56px; border-radius: 12px; }
+.img-prev.bg { width: 100px; height: 56px; border-radius: 6px; }
+.img-side { display: grid; gap: 6px; }
+.img-btns { display: flex; gap: 6px; }
+.file-btn { cursor: pointer; }
+#imgErr:empty { display: none; }
+.room-icon { width: 22px; height: 22px; border-radius: 6px; margin-right: 8px; object-fit: cover; }
+.room-name { display: flex; align-items: center; }
+.rc-icon { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; }
+.rc-top { align-items: center !important; }
+.rc-top .rc-name { flex: 1; }
+.off-icon { width: 20px; height: 20px; border-radius: 5px; object-fit: cover; flex: none; }
