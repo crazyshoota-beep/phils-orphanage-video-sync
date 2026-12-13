@@ -892,6 +892,8 @@ function startRoom(code, name, color) {
     $("#urlInput").disabled = !canEdit();
     $("#urlInput").placeholder = canEdit() ? "Enter media url here" : "Only the warden and mods can add videos";
     fileEl.controls = canControl();
+    // PiP works for direct video files (not audio, and not YouTube/Vimeo/Twitch embeds)
+    $("#btnPip").hidden = !(state && state.kind === "file" && !AUDIO_RE.test(state.url || "") && document.pictureInPictureEnabled);
   }
 
   function renderQueue() {
@@ -1015,12 +1017,6 @@ function startRoom(code, name, color) {
     renderQueue();
   }
 
-  // Warn the last warden/mod before they leave an everyday room.
-  window.addEventListener("beforeunload", (e) => {
-    if (!leaveWarning || stopped || roomType !== "temp" || !isStaff()) return;
-    const staffHere = users.filter((u) => u.role === "warden" || u.role === "mod" || u.role === "admin").length;
-    if (staffHere <= 1) { e.preventDefault(); e.returnValue = ""; }
-  });
 
   // Last warden/mod in an everyday room: explain what leaving does, and confirm in-page.
   const lastStaff = () => roomType === "temp" && isStaff() && users.filter((u) => u.role === "warden" || u.role === "mod" || u.role === "admin").length <= 1;
@@ -1245,6 +1241,12 @@ function startRoom(code, name, color) {
   };
   $("#btnNext").onclick = () => send({ type: "next" });
   $("#btnResync").onclick = () => applyState(true);
+  $("#btnPip").onclick = async () => {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await fileEl.requestPictureInPicture();
+    } catch { toast("Picture-in-picture isn't available for this video."); }
+  };
   $("#btnLoopVideo").onclick = () => send({ type: "loop", video: !settings.loopVideo });
   $("#btnLoopPlaylist").onclick = () => send({ type: "loop", playlist: !settings.loopPlaylist });
   $("#chatForm").addEventListener("submit", (e) => {
