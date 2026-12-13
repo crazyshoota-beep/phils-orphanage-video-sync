@@ -88,7 +88,7 @@ async function isAdminAsync(env, profile) {
 async function rolesFor(env, uid, profile) {
   const dr = await discordRole(env, profile);
   const admin = isAdminProfile(env, profile) || dr === "admin";
-  const maker = admin || dr === "maker" || (await registry(env).isMaker(uid));
+  const maker = admin || dr === "maker"; // given with /sync allow in Discord
   return { isAdmin: admin, isMaker: maker };
 }
 const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
@@ -123,6 +123,7 @@ const reply = (content, ephemeral = true) => json({ type: 4, data: { content, fl
 const SYNC_COMMAND = {
   name: "sync", description: "Video Sync website controls",
   options: [
+    { type: 1, name: "help", description: "Show all Video Sync commands" },
     { type: 1, name: "watch", description: "Start a watch room and post the link", options: [{ type: 3, name: "name", description: "Room name", required: false }] },
     { type: 1, name: "allow", description: "Let someone make permanent rooms", options: [{ type: 6, name: "user", description: "Who", required: true }] },
     { type: 1, name: "remove", description: "Take away someone's website rights", options: [{ type: 6, name: "user", description: "Who", required: true }] },
@@ -156,6 +157,22 @@ async function handleInteraction(request, env, url) {
   const site = url.origin;
 
   switch (sub.name) {
+    case "help":
+      return reply([
+        "**Video Sync commands**",
+        "`/sync watch [name]`: start a watch room and post the link (anyone)",
+        "`/sync rooms`: list the permanent rooms (anyone)",
+        "`/sync list`: who has website rights (anyone)",
+        "`/sync help`: this list",
+        "",
+        "**Admins only**",
+        "`/sync allow @user`: let someone make permanent rooms",
+        "`/sync remove @user`: take their rights away",
+        "`/sync admin @user`: make someone a website admin",
+        "`/sync delete <room code>`: delete a permanent room",
+        "",
+        `Website: ${site}`,
+      ].join("\n"));
     case "watch": {
       const name = String(opt("name") || "").trim().slice(0, 40);
       const code = `${slugify(name || "watch")}-${Math.random().toString(36).slice(2, 6)}`;
@@ -326,7 +343,7 @@ export default {
       if (!uid) return json({ error: "Refresh and try again." }, { status: 401 });
       const profile = await userStub(env, uid).getProfile();
       const roles = await rolesFor(env, uid, profile);
-      if (!roles.isMaker) return json({ error: "Only room makers can create saved rooms." }, { status: 403 });
+      if (!roles.isMaker) return json({ error: "Only people added with the Discord bot can create permanent rooms." }, { status: 403 });
       const body = await request.json().catch(() => ({}));
       const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
       if (!name) return json({ error: "Give the room a name." }, { status: 400 });
@@ -361,6 +378,16 @@ export default {
         // Keep the bot's list in step for Discord users.
         const u = (await registry(env).users())[id];
         if (u && u.discordId) await registry(env).setDiscordRole(u.discordId, body.on ? "maker" : null, u.discord, profile.name);
+        return json({ ok: true });
+      }
+      if (path === "/api/admin/rights") {
+        const d = await registry(env).discordRoles();
+        const list = ADMIN_DISCORD.map((u) => ({ username: u, role: "admin", builtIn: true }))
+          .concat(Object.entries(d).map(([id, r]) => ({ id, username: r.username, role: r.role, by: r.by, at: r.at })));
+        return json(list);
+      }
+      if (path === "/api/admin/remove-right") {
+        if (body.id) await registry(env).setDiscordRole(String(body.id), null);
         return json({ ok: true });
       }
       if (path === "/api/admin/register-commands") {

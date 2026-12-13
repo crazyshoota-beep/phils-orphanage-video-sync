@@ -388,24 +388,20 @@ async function loadAdmin() {
     const j = await r.json().catch(() => ({}));
     $("#botMsg").textContent = r.ok ? "Done! Type /sync in Discord (it can take a minute to appear)." : j.error || "Something went wrong.";
   };
-  const users = await fetch("/api/admin/users").then((r) => r.json()).catch(() => []);
+  const rights = await fetch("/api/admin/rights").then((r) => r.json()).catch(() => []);
   const ul = $("#adminUsers"); ul.innerHTML = "";
-  for (const u of users) {
+  for (const u of rights) {
     const li = document.createElement("li");
-    const n = document.createElement("span"); n.className = "an";
-    n.textContent = u.name + (u.discord ? ` · @${u.discord}` : u.login ? ` · ${u.login}` : "");
-    li.append(n);
-    if (u.admin) { const b = document.createElement("span"); b.className = "badge admin"; b.textContent = "admin"; li.append(b); }
-    else {
-      const lab = document.createElement("label"); lab.className = "check";
-      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = u.maker;
-      cb.onchange = () => post("/api/admin/maker", { id: u.id, on: cb.checked });
-      lab.append(cb, document.createTextNode(" Room maker"));
-      li.append(lab);
+    const n = document.createElement("span"); n.className = "an"; n.textContent = "@" + u.username;
+    const b = document.createElement("span"); b.className = "badge " + (u.role === "admin" ? "admin" : "yours"); b.textContent = u.role === "admin" ? "admin" : "can make rooms";
+    li.append(n, b);
+    if (!u.builtIn) {
+      const x = document.createElement("button"); x.className = "mini danger"; x.textContent = "remove";
+      x.onclick = async () => { if (confirm(`Take website rights away from @${u.username}?`)) { await post("/api/admin/remove-right", { id: u.id }); loadAdmin(); } };
+      li.append(x);
     }
     ul.appendChild(li);
   }
-  if (!users.length) ul.innerHTML = "<li class='note'>Nobody has signed in yet.</li>";
   const rooms = await fetch("/api/rooms").then((r) => r.json()).catch(() => []);
   const rl = $("#adminRooms"); rl.innerHTML = "";
   $("#adminRoomsEmpty").hidden = rooms.length > 0;
