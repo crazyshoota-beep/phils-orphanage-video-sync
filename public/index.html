@@ -29,13 +29,13 @@
     <a href="/" class="brand" title="Home"><img src="/logo.png" alt="" /><span class="brand-text"><span class="brand-name">Phils <i>&#9654;</i> Orphanage</span><small>Video Sync</small></span></a>
     <div class="room-only top-mid" hidden>
       <form id="addForm" class="url-form">
-        <input id="urlInput" placeholder="Enter YouTube url here" autocomplete="off" />
+        <input id="urlInput" placeholder="Enter media url here" autocomplete="off" />
         <button class="url-now" type="button" id="playNow" title="Play now instead of queueing">Play now</button>
         <div class="sources" id="sources" hidden>
           <a href="https://www.youtube.com" target="_blank" rel="noopener" class="source yt" data-tip="youtube.com or youtu.be links, Shorts and live streams">
             <span class="yt-mark"><svg viewBox="0 0 24 24"><path d="M9 7.5v9l7.5-4.5z"/></svg></span>YouTube
           </a>
-          <span class="sources-hint">Find a video, copy its link, and paste it above.</span>
+          <span class="source direct" data-tip="mp4, mp3, wav, ogg, webm, m4a, flac">Direct Link</span>
         </div>
       </form>
     </div>
@@ -63,7 +63,7 @@
   <main id="landing" class="landing" hidden>
     <img src="/logo.png" alt="Phil's Orphanage" class="landing-logo" />
     <h1>Phils Orphanage <span>Video Sync</span></h1>
-    <p class="tagline">A simple place to watch YouTube videos together.</p>
+    <p class="tagline">A simple place to watch videos together.</p>
     <button class="big-btn" id="createRoom">Create Room</button>
     <form id="joinForm" class="join">
       <input id="joinCode" placeholder="or paste a room link or code" autocomplete="off" maxlength="300" />
@@ -121,6 +121,8 @@
     <section class="left">
       <div class="player-frame">
         <div id="player"></div>
+        <video id="filePlayer" class="file-player" playsinline controls preload="auto" hidden></video>
+        <div id="audioCard" class="audio-card" hidden><div class="audio-note">♪</div><div id="audioTitle"></div></div>
         <div id="emptyPlayer" class="empty-player"><div>No Video<button class="empty-invite" id="emptyInvite" hidden>Share room</button></div></div>
         <button id="unlock" class="unlock" hidden>Click to join the show</button>
       </div>

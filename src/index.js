@@ -458,9 +458,14 @@ export class Room extends DurableObject {
   canControl(a) {
     return !this.settings.hostOnly || this.isStaff(a.id);
   }
+  mediaKey() {
+    return (this.state.kind === "file" ? this.state.url : this.state.videoId) || null;
+  }
   async setVideo(item) {
     this.state = {
-      videoId: item.videoId,
+      kind: item.kind || "youtube",
+      videoId: item.videoId || null,
+      url: item.url || null,
       title: item.title || null,
       playing: true,
       position: 0,
@@ -530,7 +535,7 @@ export class Room extends DurableObject {
       case "pause":
       case "seek": {
         if (!this.canControl(a)) return this.send(ws, this.snapshot());
-        if (!this.state.videoId) return;
+        if (!this.mediaKey()) return;
         const pos = Number.isFinite(msg.position) ? Math.max(0, msg.position) : this.currentPosition();
         if (msg.type === "play") this.state.playing = true;
         if (msg.type === "pause") this.state.playing = false;
@@ -544,11 +549,23 @@ export class Room extends DurableObject {
       case "load": // play now
       case "queue_add": {
         if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden can change videos." });
-        const videoId = String(msg.videoId || "");
-        if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return this.send(ws, { type: "error", text: "That isn't a YouTube video." });
-        const title = (await this.lookupTitle(videoId)) || videoId;
-        const item = { videoId, title, addedBy: a.name };
-        if (msg.type === "load" || !this.state.videoId) {
+        let item;
+        if (msg.url) {
+          // Direct link to a media file (mp4, mp3, webm...): everyone's browser plays it itself.
+          const url = String(msg.url).trim();
+          let u;
+          try { u = new URL(url); } catch {}
+          if (!u || !/^https?:$/.test(u.protocol) || url.length > 2048) return this.send(ws, { type: "error", text: "That link doesn't look right." });
+          const file = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "").slice(0, 200);
+          item = { kind: "file", url, title: file || u.hostname, addedBy: a.name };
+        } else {
+          const videoId = String(msg.videoId || "");
+          if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return this.send(ws, { type: "error", text: "That isn't a YouTube video." });
+          const title = (await this.lookupTitle(videoId)) || videoId;
+          item = { kind: "youtube", videoId, title, addedBy: a.name };
+        }
+        const title = item.title;
+        if (msg.type === "load" || !this.mediaKey()) {
           await this.setVideo(item);
           this.system(`${a.name} put on “${title}”.`);
         } else {
@@ -587,7 +604,7 @@ export class Room extends DurableObject {
       case "ended": {
         // "ended" comes from every client when a video finishes; only act once per video.
         if (msg.type === "next" && !this.canControl(a)) return;
-        if (msg.type === "ended" && msg.videoId !== this.state.videoId) return;
+        if (msg.type === "ended" && (msg.key || msg.videoId) !== this.mediaKey()) return;
         if (msg.type === "ended" && !this.state.playing) return;
         const item = this.queue.shift();
         if (item) {

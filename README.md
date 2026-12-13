@@ -5,6 +5,7 @@ Watch YouTube together in synced rooms. It runs on a Cloudflare Worker, with one
 ## Features
 - Rooms with shareable links (`/r/creaky-attic-42`)
 - Synced play, pause and seek, with drift correction and clock sync
+- Plays YouTube links and **direct links** to media files (mp4, webm, mp3, wav, ogg, m4a, flac) on any web server
 - Queue with auto-advance, "play now" and remove
 - Chat with history (the last 60 messages)
 - A host ("the warden") who can lock playback so only they control it, and can hand host to someone else

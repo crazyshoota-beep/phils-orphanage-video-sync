@@ -263,9 +263,9 @@ function startRoom(code, name, color) {
   let myId = null, ownerId = null, bans = [], stopped = false, roomName = "";
   let state = null, queue = [], hostId = null, settings = { hostOnly: false }, users = [];
   let clockOffset = 0, bestRtt = Infinity;
-  let player = null, playerReady = false, loadedId = null;
+  let loadedId = null;
   let suppressUntil = 0, lastSent = 0;
-  let lastCur = null, lastPoll = performance.now(), lastYtState = -1;
+  let lastCur = null, lastPoll = performance.now();
 
   const serverNow = () => Date.now() + clockOffset;
   const myRole = () => (users.find((u) => u.id === myId) || {}).role || null;
@@ -348,65 +348,139 @@ function startRoom(code, name, color) {
     }
   }
 
-  // ---- YouTube player ----
+  // ---- Players: YouTube embed, or a plain <video> for direct media links ----
+  // Both are wrapped in the same small interface so the sync logic doesn't care which is in use.
+  const mediaKey = (st) => (!st ? null : st.kind === "file" ? st.url : st.videoId) || null;
+  const AUDIO_RE = /\.(mp3|wav|m4a|flac|aac|opus|oga)(\?|#|$)/i;
+  const fileEl = $("#filePlayer");
+  let ytPlayer = null, ytReadyFlag = false, ytState = -1;
+
   const ytReady = new Promise((res) => {
     if (window.YT && window.YT.loaded) return res();
     const prev = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => { prev && prev(); res(); };
   });
   ytReady.then(() => {
-    player = new YT.Player("player", {
+    ytPlayer = new YT.Player("player", {
       width: "100%", height: "100%",
       playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, enablejsapi: 1, origin: location.origin },
       events: {
-        onReady: () => { playerReady = true; applyState(true); },
-        onStateChange: onYtState,
+        onReady: () => { ytReadyFlag = true; applyState(true); },
+        onStateChange: (e) => {
+          const S = YT.PlayerState;
+          ytState = e.data;
+          const map = { [S.PLAYING]: "playing", [S.PAUSED]: "paused", [S.BUFFERING]: "buffering", [S.ENDED]: "ended" };
+          if (map[e.data]) onMediaState(map[e.data]);
+        },
       },
     });
   });
 
+  const YTP = {
+    ready: () => ytReadyFlag,
+    load(st, start, playing) {
+      if (playing) ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start });
+      else ytPlayer.cueVideoById({ videoId: st.videoId, startSeconds: start });
+    },
+    status() {
+      const S = YT.PlayerState;
+      return { [S.PLAYING]: "playing", [S.PAUSED]: "paused", [S.BUFFERING]: "buffering", [S.ENDED]: "ended" }[ytPlayer.getPlayerState()] || "idle";
+    },
+    time: () => ytPlayer.getCurrentTime() || 0,
+    seek: (t) => ytPlayer.seekTo(t, true),
+    play: () => ytPlayer.playVideo(),
+    pause: () => ytPlayer.pauseVideo(),
+    stop: () => { try { ytPlayer.stopVideo(); } catch {} },
+  };
+
+  let fileWaiting = false;
+  const FILEP = {
+    ready: () => true,
+    load(st, start, playing) {
+      fileEl.src = st.url;
+      fileEl.currentTime = 0;
+      const go = () => { try { fileEl.currentTime = start; } catch {} if (playing) FILEP.play(); };
+      fileEl.addEventListener("loadedmetadata", go, { once: true });
+      fileEl.load();
+    },
+    status() {
+      if (fileEl.ended) return "ended";
+      if (fileEl.paused) return "paused";
+      return fileWaiting ? "buffering" : "playing";
+    },
+    time: () => fileEl.currentTime || 0,
+    seek: (t) => { try { fileEl.currentTime = t; } catch {} },
+    play: () => {
+      const p = fileEl.play();
+      if (p && p.catch) p.catch((err) => { if (err && err.name === "NotAllowedError") { activated = false; $("#unlock").hidden = false; } });
+    },
+    pause: () => fileEl.pause(),
+    stop: () => { fileEl.pause(); fileEl.removeAttribute("src"); fileEl.load(); },
+  };
+  fileEl.addEventListener("playing", () => { fileWaiting = false; if (current === FILEP) onMediaState("playing"); });
+  fileEl.addEventListener("waiting", () => { fileWaiting = true; });
+  fileEl.addEventListener("pause", () => { if (current === FILEP && !fileEl.ended) onMediaState("paused"); });
+  fileEl.addEventListener("ended", () => { if (current === FILEP) onMediaState("ended"); });
+  fileEl.addEventListener("error", () => {
+    if (current === FILEP && fileEl.getAttribute("src")) toast("That link couldn't be played. It needs to point straight at a media file (mp4, webm, mp3…).");
+  });
+
+  let current = null;     // which player is active
+  let lastStatus = "idle";
+  const playerFor = (st) => (st && st.kind === "file" ? FILEP : YTP);
+
+  function showPlayer(kind) {
+    $("#player").style.visibility = kind === "youtube" ? "visible" : "hidden";
+    fileEl.hidden = kind !== "file";
+    const audio = kind === "file" && AUDIO_RE.test(state.url || "");
+    $("#audioCard").hidden = !audio;
+    if (audio) $("#audioTitle").textContent = state.title || "Audio";
+  }
+
   function applyState(force = false) {
-    const empty = !state || !state.videoId;
-    $("#emptyPlayer").hidden = !empty;
-    $("#unlock").hidden = activated || empty;
-    if (!playerReady || empty) {
-      if (playerReady && empty && loadedId) { suppress(); player.stopVideo(); loadedId = null; }
+    const key = mediaKey(state);
+    $("#emptyPlayer").hidden = !!key;
+    $("#unlock").hidden = activated || !key;
+    if (!key) {
+      if (loadedId) { suppress(); if (current) current.stop(); loadedId = null; current = null; }
+      showPlayer(null);
       return;
     }
+    const P = playerFor(state);
+    if (!P.ready()) return;
     const exp = expected();
-    if (loadedId !== state.videoId) {
-      loadedId = state.videoId;
+    if (loadedId !== key) {
+      if (current && current !== P) current.stop();
+      current = P;
+      loadedId = key;
+      showPlayer(state.kind === "file" ? "file" : "youtube");
       suppress(2500);
-      if (state.playing) player.loadVideoById({ videoId: state.videoId, startSeconds: exp });
-      else player.cueVideoById({ videoId: state.videoId, startSeconds: state.position });
+      P.load(state, state.playing ? exp : state.position, state.playing);
       lastCur = null;
       return;
     }
-    const ps = player.getPlayerState();
-    const cur = player.getCurrentTime() || 0;
+    const st = P.status();
+    const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
-    if (Math.abs(cur - exp) > tolerance && (force || ps !== YT.PlayerState.BUFFERING)) {
+    if (Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       suppress();
-      player.seekTo(exp, true);
+      P.seek(exp);
       lastCur = exp;
     }
-    const isPlaying = ps === YT.PlayerState.PLAYING || ps === YT.PlayerState.BUFFERING;
-    if (state.playing && !isPlaying && ps !== YT.PlayerState.ENDED) { suppress(); player.playVideo(); }
-    if (!state.playing && isPlaying) { suppress(); player.pauseVideo(); }
+    const isPlaying = st === "playing" || st === "buffering";
+    if (state.playing && !isPlaying && st !== "ended") { suppress(); P.play(); }
+    if (!state.playing && isPlaying) { suppress(); P.pause(); }
   }
 
-  function onYtState(e) {
-    const S = YT.PlayerState;
-    const prev = lastYtState;
-    lastYtState = e.data;
-    if (e.data === S.ENDED) { send({ type: "ended", videoId: state && state.videoId }); return; }
-    if (!state || !state.videoId || suppressed()) return;
-    const cur = player.getCurrentTime() || 0;
-    if (e.data === S.PLAYING && !state.playing) {
-      userAction("play", cur);
-    } else if (e.data === S.PAUSED && state.playing && prev === S.PLAYING) {
-      userAction("pause", cur);
-    }
+  // Called by either player when its state changes.
+  function onMediaState(st) {
+    const prev = lastStatus;
+    lastStatus = st;
+    if (st === "ended") { send({ type: "ended", key: mediaKey(state) }); return; }
+    if (!mediaKey(state) || suppressed() || !current) return;
+    const cur = current.time();
+    if (st === "playing" && !state.playing) userAction("play", cur);
+    else if (st === "paused" && state.playing && prev === "playing") userAction("pause", cur);
   }
 
   function userAction(type, position) {
@@ -423,10 +497,11 @@ function startRoom(code, name, color) {
     const now = performance.now();
     const dt = (now - lastPoll) / 1000;
     lastPoll = now;
-    if (!playerReady || !state || !state.videoId || loadedId !== state.videoId) return;
-    const ps = player.getPlayerState();
-    const cur = player.getCurrentTime() || 0;
-    const advancing = ps === YT.PlayerState.PLAYING;
+    const key = mediaKey(state);
+    if (!key || loadedId !== key || !current || !current.ready()) return;
+    const st = current.status();
+    const cur = current.time();
+    const advancing = st === "playing";
     if (lastCur !== null && !suppressed() && now - lastSent > 800) {
       const jump = cur - lastCur - (advancing ? dt : 0);
       if (Math.abs(jump) > 1.5 && Math.abs(cur - expected()) > 1.5) {
@@ -441,8 +516,8 @@ function startRoom(code, name, color) {
 
   // ---- UI ----
   function renderNowPlaying() {
-    const has = state && state.videoId;
-    $("#npTitle").textContent = has ? state.title || state.videoId : "Nothing playing";
+    const has = !!mediaKey(state);
+    $("#npTitle").textContent = has ? state.title || mediaKey(state) : "Nothing playing";
     $("#btnPlayPause").disabled = !has || !canControl();
     $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
     $("#btnNext").disabled = !queue.length || !canControl();
@@ -456,8 +531,14 @@ function startRoom(code, name, color) {
     $("#queueEmpty").hidden = queue.length > 0;
     queue.forEach((item, i) => {
       const li = document.createElement("li");
-      const img = document.createElement("img");
-      img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy";
+      let img;
+      if (item.kind === "file") {
+        img = document.createElement("div"); img.className = "file-thumb";
+        img.textContent = AUDIO_RE.test(item.url) ? "♪" : "▶";
+      } else {
+        img = document.createElement("img");
+        img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy";
+      }
       const info = document.createElement("div");
       const t = document.createElement("div"); t.className = "qt"; t.textContent = item.title;
       const by = document.createElement("div"); by.className = "qby"; by.textContent = `added by ${item.addedBy}`;
@@ -562,7 +643,7 @@ function startRoom(code, name, color) {
   }
 
   function showRemoved(text, canRejoin) {
-    try { player && player.pauseVideo && player.pauseVideo(); } catch {}
+    try { current && current.pause(); } catch {}
     $("#removedText").textContent = text;
     $("#removedRejoin").hidden = !canRejoin;
     $("#removed").hidden = false;
@@ -611,10 +692,18 @@ function startRoom(code, name, color) {
   }
 
   // ---- wire up controls ----
+  // A YouTube link, or any other http(s) link treated as a direct media file.
+  function parseMedia(input) {
+    const id = parseYouTube(input);
+    if (id) return { videoId: id };
+    const s = input.trim();
+    if (/^https?:\/\/\S+$/i.test(s)) return { url: s };
+    return null;
+  }
   function addVideo(mode) {
-    const id = parseYouTube($("#urlInput").value);
-    if (!id) return toast("That doesn't look like a YouTube link.");
-    send({ type: mode, videoId: id });
+    const media = parseMedia($("#urlInput").value);
+    if (!media) return toast("Paste a YouTube link, or a direct link to a media file (mp4, mp3, webm…).");
+    send({ type: mode, ...media });
     $("#urlInput").value = "";
     toast(mode === "load" ? "Playing now." : "Added to the playlist.");
   }
@@ -654,8 +743,8 @@ function startRoom(code, name, color) {
   const onFirstClick = () => { activated = true; $("#unlock").hidden = true; applyState(true); document.removeEventListener("pointerdown", onFirstClick); };
   document.addEventListener("pointerdown", onFirstClick);
   $("#btnPlayPause").onclick = () => {
-    if (!state || !state.videoId) return;
-    const cur = playerReady ? player.getCurrentTime() || 0 : expected();
+    if (!mediaKey(state)) return;
+    const cur = current && current.ready() ? current.time() : expected();
     userAction(state.playing ? "pause" : "play", cur);
     applyState(true);
   };
