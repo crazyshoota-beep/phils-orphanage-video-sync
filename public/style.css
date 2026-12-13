@@ -334,3 +334,46 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .toggle-ctl.on { background: #2a1a14; color: var(--accent-hi); box-shadow: inset 0 0 0 1px var(--accent); }
 .pl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .pl-summary { color: var(--faint); font-size: 12.5px; }
+
+/* ---------- Home: rooms grid ---------- */
+.temp-note { color: var(--faint); font-size: 12.5px; margin: 14px 0 0; }
+.channels { width: min(980px, 100%); margin-top: 46px; text-align: left; }
+.channels-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.channels h2 { font: 300 20px var(--body); margin: 0; letter-spacing: 1px; }
+.new-room { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: rgba(17, 17, 17, 0.85); padding: 12px; border-radius: 6px; margin-bottom: 14px; }
+.new-room input { flex: 1 1 240px; background: var(--field); border: 0; border-radius: 4px; padding: 10px 12px; outline: none; }
+.new-room .btn-solid { padding: 10px 20px; }
+.new-room .err:empty { display: none; }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.room-card { display: grid; gap: 6px; padding: 14px 16px; border-radius: 8px; background: rgba(17, 17, 17, 0.88); color: var(--text); text-decoration: none; border: 1px solid #2a2a2a; transition: transform 0.15s, border-color 0.15s; }
+.room-card:hover { transform: translateY(-2px); border-color: #444; }
+.room-card.official { border-color: var(--accent); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent); }
+.rc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.rc-name { font-weight: 500; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-tag { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.room-card.official .rc-tag { color: var(--accent-hi); }
+.rc-now { font-size: 12.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-watch { font-size: 11.5px; color: var(--faint); }
+/* ---------- Room type + admin ---------- */
+.room-type { font-size: 11.5px; color: var(--faint); margin-top: 2px; }
+.room-type.official { color: var(--accent-hi); }
+.badge.admin { color: #e0786a; }
+.admin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.admin-list li { display: flex; align-items: center; gap: 12px; background: #1c1c1c; border-radius: 4px; padding: 9px 12px; }
+.admin-list .an { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
+.mini.danger { color: #e0786a; }
+
+/* ---------- Themes ---------- */
+.icon-text { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; background: #1a1005; font-size: 18px; box-shadow: 0 0 0 1px var(--accent); }
+.icon-text.big { width: 96px; height: 96px; border-radius: 16px; font-size: 56px; box-shadow: 0 0 0 2px var(--accent), 0 0 30px color-mix(in srgb, var(--accent) 45%, transparent); }
+.theme-picker { display: flex; gap: 12px; flex-wrap: wrap; }
+.theme-opt { display: flex; align-items: center; gap: 10px; background: #1c1c1c; border: 1px solid #333; border-radius: 6px; padding: 10px 16px 10px 10px; cursor: pointer; font-weight: 500; }
+.theme-opt.on { border-color: var(--c); box-shadow: 0 0 0 1px var(--c), 0 0 16px color-mix(in srgb, var(--c) 35%, transparent); }
+.theme-sw { width: 36px; height: 36px; border-radius: 6px; display: grid; place-items: center; background: #111; overflow: hidden; font-size: 20px; }
+.theme-sw img { width: 100%; height: 100%; object-fit: cover; }
+/* Chicken HQ: orange neon */
+body[data-theme="chickenhq"] .brand-name, body[data-theme="chickenhq"] .landing h1 .tn-full { color: #ffb347; text-shadow: 0 0 8px rgba(255, 138, 0, 0.8), 0 0 22px rgba(255, 90, 0, 0.45); font-family: var(--body); font-weight: 700; letter-spacing: 1px; }
+body[data-theme="chickenhq"] .brand i { color: #ffd27a; }
+body[data-theme="chickenhq"] .big-btn { box-shadow: 0 0 0 1px rgba(255, 138, 0, 0.6), 0 0 24px rgba(255, 120, 0, 0.25); }
+body[data-theme="chickenhq"] .tab.active, body[data-theme="chickenhq"] .ptabs button.active { color: #ffb347; }
+.theme-select { background: var(--field); color: var(--text); border: 0; border-radius: 4px; padding: 9px 10px; font: inherit; }

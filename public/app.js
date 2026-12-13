@@ -9,6 +9,43 @@ const store = {
 
 const COLORS = ["#c9b37e", "#c96a37", "#7fa35c", "#8fa8b8", "#b58bb0", "#d4d0be", "#c94d4d", "#6fb3a2", "#ff00cf", "#4f8fe8"];
 
+// ---------- themes ----------
+// Device themes (picked per device) and room themes (official rooms). Images can be dropped
+// into /public/themes/<key>/ and referenced here.
+const THEMES = {
+  orphanage: { label: "Phil's Orphanage", name: ["Phils", "Orphanage"], icon: "/logo.png", bg: "/background.jpg", accent: "#b4432b", accentHi: "#cc5436", fade: 0.55, roomFade: 0.16, font: "title" },
+  chickenhq: { label: "Chicken HQ", name: ["Chicken", "HQ"], icon: null, iconText: "🐔", bg: null, accent: "#ff8a00", accentHi: "#ffa53a", fade: 0.55, roomFade: 0.2, neon: true,
+    bgCss: "radial-gradient(ellipse at 50% 20%, rgba(255,138,0,0.35), transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(255,60,0,0.25), transparent 50%), linear-gradient(#1a0f05, #0b0704)" },
+};
+let roomThemeKey = null; // set while inside an official room that has its own theme
+const deviceThemeKey = () => (THEMES[store.get("pov.theme")] ? store.get("pov.theme") : "orphanage");
+function applyTheme() {
+  const key = roomThemeKey && THEMES[roomThemeKey] ? roomThemeKey : deviceThemeKey();
+  const t = THEMES[key];
+  const root = document.documentElement.style;
+  root.setProperty("--accent", t.accent);
+  root.setProperty("--accent-hi", t.accentHi);
+  document.body.dataset.theme = key;
+  document.querySelectorAll(".tn1").forEach((e) => (e.textContent = t.name[0]));
+  document.querySelectorAll(".tn2").forEach((e) => (e.textContent = t.name[1]));
+  document.querySelectorAll(".tn-full").forEach((e) => (e.textContent = t.name.join(" ")));
+  document.querySelectorAll(".theme-icon").forEach((img) => {
+    if (t.icon) { img.src = t.icon; img.hidden = false; img.nextElementSibling && img.nextElementSibling.classList.contains("icon-text") && img.nextElementSibling.remove(); }
+    else {
+      img.hidden = true;
+      if (!(img.nextElementSibling && img.nextElementSibling.classList.contains("icon-text"))) {
+        const s = document.createElement("span"); s.className = "icon-text " + (img.classList.contains("landing-logo") ? "big" : ""); img.after(s);
+      }
+      img.nextElementSibling.textContent = t.iconText || "★";
+    }
+  });
+  const bg = document.querySelector(".bg-photo");
+  bg.style.background = t.bg ? `#0b0d10 url("${t.bg}") center 35% / cover no-repeat` : t.bgCss || "#0b0d10";
+  document.querySelector(".scene").style.opacity = document.body.classList.contains("in-room") || document.body.classList.contains("in-profile") ? t.roomFade : t.fade;
+  const fav = document.querySelector('link[rel="icon"]'); if (fav && t.icon) fav.href = t.icon;
+}
+applyTheme();
+
 // ---------- account (cookie session, created on first visit) ----------
 let me = null;
 const meReady = fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json()).then((m) => { me = m; renderAccount(); return m; });
@@ -82,10 +119,53 @@ function initLanding() {
     if (code.length < 3) return;
     location.href = `/r/${code}`;
   });
+  loadChannels();
+  meReady.then(() => {
+    if (!me.isMaker) return;
+    $("#channels").hidden = false;
+    $("#newRoomBtn").hidden = false;
+    $("#officialWrap").hidden = !me.isAdmin;
+    $("#newRoomBtn").textContent = me.isAdmin ? "+ New room" : "+ New saved room";
+  });
+  for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label + " theme"; $("#newRoomTheme").append(o); }
+  $("#newRoomOfficial").addEventListener("change", (e) => ($("#newRoomTheme").hidden = !e.target.checked));
+  $("#newRoomBtn").onclick = () => { $("#newRoomForm").hidden = !$("#newRoomForm").hidden; $("#newRoomName").focus(); };
+  $("#newRoomForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("#newRoomErr").textContent = "";
+    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("#newRoomName").value, official: $("#newRoomOfficial").checked, theme: $("#newRoomTheme").value }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $("#newRoomErr").textContent = j.error || "Couldn't create the room."; return; }
+    location.href = `/r/${j.code}`;
+  });
+}
+
+async function loadChannels() {
+  const rooms = await fetch("/api/rooms").then((r) => r.json()).catch(() => []);
+  const grid = $("#roomGrid");
+  grid.innerHTML = "";
+  if (rooms.length) $("#channels").hidden = false;
+  for (const r of rooms) {
+    const a = document.createElement("a");
+    a.href = `/r/${r.code}`;
+    a.className = "room-card " + r.type;
+    if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
+    const top = document.createElement("div"); top.className = "rc-top";
+    const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
+    const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
+    top.append(name, tag);
+    const now = document.createElement("div"); now.className = "rc-now";
+    now.textContent = r.nowPlaying ? `▶ ${r.nowPlaying}` : "Nothing playing";
+    const watch = document.createElement("div"); watch.className = "rc-watch";
+    watch.textContent = r.viewers ? `${r.viewers} watching` : "Empty";
+    a.append(top, now, watch);
+    grid.appendChild(a);
+  }
 }
 
 async function initRoom(code) {
   document.body.classList.add("in-room");
+  applyTheme();
   $("#room").hidden = false;
   document.querySelectorAll(".room-only").forEach((el) => (el.hidden = false));
   await meReady;
@@ -95,6 +175,7 @@ async function initRoom(code) {
 // ---------- profile page ----------
 async function initProfile() {
   document.body.classList.add("in-profile");
+  applyTheme();
   $("#profile").hidden = false;
   document.title = "Your account · Phils Orphanage Video Sync";
   const params = new URLSearchParams(location.search);
@@ -103,6 +184,7 @@ async function initProfile() {
     document.querySelectorAll("[data-pbody]").forEach((s) => (s.hidden = s.dataset.pbody !== tab));
     history.replaceState(null, "", `/me?tab=${tab}`);
     if (tab === "rooms") loadRooms();
+    if (tab === "admin") loadAdmin();
   };
   document.querySelectorAll(".ptabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.ptab)));
   await meReady;
@@ -152,8 +234,21 @@ async function initProfile() {
   $("#colorPick").addEventListener("change", (e) => saveProfile({ color: e.target.value }).then(paint));
 
   $("#pCreate").onclick = () => { location.href = `/r/${makeCode()}`; };
+  const picker = $("#themePicker");
+  for (const [key, t] of Object.entries(THEMES)) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "theme-opt" + (deviceThemeKey() === key ? " on" : "");
+    b.style.setProperty("--c", t.accent);
+    const sw = document.createElement("span"); sw.className = "theme-sw";
+    if (t.icon) { const i = document.createElement("img"); i.src = t.icon; i.alt = ""; sw.append(i); } else sw.textContent = t.iconText || "★";
+    b.append(sw, document.createTextNode(t.label));
+    b.onclick = () => { store.set("pov.theme", key); picker.querySelectorAll(".theme-opt").forEach((x) => x.classList.toggle("on", x === b)); applyTheme(); };
+    picker.appendChild(b);
+  }
   paint();
-  show(["rooms", "settings", "account"].includes(params.get("tab")) ? params.get("tab") : "rooms");
+  $("#adminTab").hidden = !me.isAdmin;
+  const tabs = ["rooms", "settings", "account"].concat(me.isAdmin ? ["admin"] : []);
+  show(tabs.includes(params.get("tab")) ? params.get("tab") : "rooms");
   if (params.get("error") === "discord") { const p = document.createElement("p"); p.className = "err discord"; p.textContent = "Discord sign-in didn't go through. Try again."; $("#accountCard").prepend(p); }
 }
 
@@ -229,6 +324,44 @@ function renderAccountCard() {
   }
 }
 
+async function loadAdmin() {
+  const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const users = await fetch("/api/admin/users").then((r) => r.json()).catch(() => []);
+  const ul = $("#adminUsers"); ul.innerHTML = "";
+  for (const u of users) {
+    const li = document.createElement("li");
+    const n = document.createElement("span"); n.className = "an";
+    n.textContent = u.name + (u.discord ? ` · @${u.discord}` : u.login ? ` · ${u.login}` : "");
+    li.append(n);
+    if (u.admin) { const b = document.createElement("span"); b.className = "badge admin"; b.textContent = "admin"; li.append(b); }
+    else {
+      const lab = document.createElement("label"); lab.className = "check";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = u.maker;
+      cb.onchange = () => post("/api/admin/maker", { id: u.id, on: cb.checked });
+      lab.append(cb, document.createTextNode(" Room maker"));
+      li.append(lab);
+    }
+    ul.appendChild(li);
+  }
+  if (!users.length) ul.innerHTML = "<li class='note'>Nobody has signed in yet.</li>";
+  const rooms = await fetch("/api/rooms").then((r) => r.json()).catch(() => []);
+  const rl = $("#adminRooms"); rl.innerHTML = "";
+  $("#adminRoomsEmpty").hidden = rooms.length > 0;
+  for (const r of rooms) {
+    const li = document.createElement("li");
+    const a = document.createElement("a"); a.href = `/r/${r.code}`; a.textContent = r.name; a.className = "an";
+    const t = document.createElement("span"); t.className = "note"; t.textContent = r.type === "official" ? "official" : `saved by ${r.createdBy}`;
+    const del = document.createElement("button"); del.className = "mini danger"; del.textContent = "delete";
+    del.onclick = async () => {
+      if (!confirm(`Delete “${r.name}”? Everyone in it is removed and its playlist is wiped.`)) return;
+      await post("/api/admin/delete-room", { code: r.code });
+      loadAdmin();
+    };
+    li.append(a, t, del);
+    rl.appendChild(li);
+  }
+}
+
 async function loadRooms() {
   const rooms = await fetch("/api/me/rooms").then((r) => r.json()).catch(() => []);
   const ul = $("#myRooms");
@@ -260,7 +393,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -269,7 +402,7 @@ function startRoom(code, name, color) {
 
   const serverNow = () => Date.now() + clockOffset;
   const myRole = () => (users.find((u) => u.id === myId) || {}).role || null;
-  const isTop = () => !!myId && myId === hostId; // the warden
+  const isTop = () => !!myId && (myId === hostId || myRole() === "admin"); // the warden, or a site admin
   const isStaff = () => isTop() || myRole() === "mod";
   const canControl = () => !!settings.openPlayback || isStaff() || myRole() === "temp"; // play, pause, scrub, pick from playlist
   const canEdit = () => !!settings.openPlayback || isStaff(); // add or remove playlist videos
@@ -325,6 +458,8 @@ function startRoom(code, name, color) {
       case "state":
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
+        roomType = m.roomType || "temp";
+        if (roomType === "official" && (m.theme || null) !== roomThemeKey) { roomThemeKey = m.theme || null; applyTheme(); }
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
         applyState(true);
@@ -335,7 +470,9 @@ function startRoom(code, name, color) {
         break;
       case "closed":
         stopped = true;
-        showRemoved(m.by ? `${m.by} closed this room.` : "This room has been closed.", false);
+        leaveWarning = false;
+        showRemoved(m.reason === "expired" ? "This room closed because the warden and mods left." : m.by ? `${m.by} closed this room.` : "This room has been closed.", false);
+        setTimeout(() => (location.href = "/"), 6000);
         break;
       case "kicked":
       case "banned":
@@ -751,7 +888,7 @@ function startRoom(code, name, color) {
     document.addEventListener("pointercancel", up);
   }
 
-  const ROLE_LABEL = { warden: "warden", mod: "mod", temp: "in charge" };
+  const ROLE_LABEL = { warden: "warden", admin: "admin", mod: "mod", temp: "in charge" };
   function renderUsers() {
     const ul = $("#userList");
     ul.innerHTML = "";
@@ -797,7 +934,17 @@ function startRoom(code, name, color) {
     renderQueue();
   }
 
+  // Warn the last warden/mod before they leave an everyday room.
+  window.addEventListener("beforeunload", (e) => {
+    if (!leaveWarning || stopped || roomType !== "temp" || !isStaff()) return;
+    const staffHere = users.filter((u) => u.role === "warden" || u.role === "mod" || u.role === "admin").length;
+    if (staffHere <= 1) { e.preventDefault(); e.returnValue = ""; }
+  });
+
   function renderRoomName() {
+    const note = $("#roomTypeNote");
+    note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Saved room";
+    note.className = "room-type " + roomType;
     $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : `Room ${code}`;
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
     const input = $("#roomNameInput");

@@ -12,12 +12,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "Room" },
-      { "name": "USERS", "class_name": "User" }
+      { "name": "USERS", "class_name": "User" },
+      { "name": "REGISTRY", "class_name": "Registry" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["User"] }
+    { "tag": "v2", "new_sqlite_classes": ["User"] },
+    { "tag": "v3", "new_sqlite_classes": ["Registry"] }
   ],
   // Discord sign-in: add DISCORD_CLIENT_ID (Text) and DISCORD_CLIENT_SECRET (Secret)
   // in the Cloudflare dashboard. keep_vars stops deploys from wiping them.

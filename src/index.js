@@ -64,6 +64,26 @@ function sameHex(a, b) {
 }
 const loginStub = (env, username) => env.USERS.get(env.USERS.idFromName("login:" + username));
 
+// ---------- site roles ----------
+// Site admins, matched by Discord username (lowercase). More can be added with an ADMINS
+// variable in Cloudflare (comma-separated Discord usernames).
+const ADMIN_DISCORD = ["crazyshoota", "thephilosopher."];
+const registry = (env) => env.REGISTRY.get(env.REGISTRY.idFromName("main"));
+function isAdminProfile(env, p) {
+  if (!p) return false;
+  const extra = String(env.ADMINS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const discord = p.discord && String(p.discord.username || "").toLowerCase();
+  if (discord && (ADMIN_DISCORD.includes(discord) || extra.includes(discord))) return true;
+  // Site username accounts can be made admins too, written as "user:name" in ADMINS.
+  return !!p.login && extra.includes("user:" + String(p.login).toLowerCase());
+}
+async function rolesFor(env, uid, profile) {
+  const admin = isAdminProfile(env, profile);
+  const maker = admin || (await registry(env).isMaker(uid));
+  return { isAdmin: admin, isMaker: maker };
+}
+const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
+
 // Returns { uid, setCookie } — creates a guest account the first time someone visits.
 async function ensureUser(env, request, url) {
   let uid = await readSession(env, request);
@@ -90,7 +110,9 @@ export default {
       const profile = await user.getProfile();
       await user.visit(code);
       const headers = new Headers(request.headers);
-      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null })));
+      const admin = isAdminProfile(env, profile);
+      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin })));
+      headers.set("X-Room", code);
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(request, { headers }));
     }
 
@@ -103,7 +125,10 @@ export default {
         await user.setProfile(body);
       }
       const profile = await user.getProfile();
-      return json({ id: uid, ...profile, guest: !profile.login && !profile.discord, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+      const guest = !profile.login && !profile.discord;
+      if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
+      const roles = await rolesFor(env, uid, profile);
+      return json({ id: uid, ...profile, guest, ...roles, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
     }
     if (path === "/api/me/rooms") {
       const uid = await readSession(env, request);
@@ -114,8 +139,9 @@ export default {
         if (body.forget) await user.forget(String(body.forget));
       }
       const rooms = await user.listRooms();
-      const infos = await Promise.all(rooms.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
-      return json(rooms.map((r, i) => ({ ...r, name: infos[i].name || "", closed: !!infos[i].closed })));
+      const perm = await registry(env).rooms();
+      const keep = rooms.filter((r) => perm[r.code]);
+      return json(keep.map((r) => ({ ...r, name: perm[r.code].name, type: perm[r.code].type })));
     }
     if (path === "/api/register" && request.method === "POST") {
       const uid = await readSession(env, request);
@@ -167,6 +193,56 @@ export default {
       await login.setPassword(await hashPassword(String(body.next)));
       return json({ ok: true });
     }
+    // ---- permanent rooms (official + saved) ----
+    if (path === "/api/rooms" && request.method === "GET") {
+      const list = Object.values(await registry(env).rooms());
+      const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
+      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name }));
+      out.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "official" ? -1 : 1));
+      return json(out);
+    }
+    if (path === "/api/rooms" && request.method === "POST") {
+      const uid = await readSession(env, request);
+      if (!uid) return json({ error: "Refresh and try again." }, { status: 401 });
+      const profile = await userStub(env, uid).getProfile();
+      const roles = await rolesFor(env, uid, profile);
+      if (!roles.isMaker) return json({ error: "Only room makers can create saved rooms." }, { status: 403 });
+      const body = await request.json().catch(() => ({}));
+      const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+      if (!name) return json({ error: "Give the room a name." }, { status: 400 });
+      const type = body.official && roles.isAdmin ? "official" : "saved";
+      const theme = type === "official" ? String(body.theme || "").slice(0, 40) : "";
+      const code = `${slugify(name)}-${Math.random().toString(36).slice(2, 6)}`;
+      await env.ROOMS.get(env.ROOMS.idFromName(code)).init({ code, type, name, theme, hostId: uid, hostName: profile.name });
+      await registry(env).addRoom({ code, name, type, theme, createdBy: profile.name, createdById: uid, createdAt: Date.now() });
+      return json({ ok: true, code });
+    }
+
+    // ---- admin ----
+    if (path.startsWith("/api/admin/")) {
+      const uid = await readSession(env, request);
+      const profile = uid ? await userStub(env, uid).getProfile() : null;
+      if (!uid || !isAdminProfile(env, profile)) return json({ error: "Admins only." }, { status: 403 });
+      const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+      if (path === "/api/admin/users") {
+        const users = await registry(env).users();
+        const makers = await registry(env).makers();
+        return json(Object.entries(users).map(([id, u]) => ({ id, ...u, maker: !!makers[id], admin: isAdminProfile(env, { discord: u.discord ? { username: u.discord } : null, login: u.login }) })).sort((a, b) => b.lastSeen - a.lastSeen));
+      }
+      if (path === "/api/admin/maker") {
+        await registry(env).setMaker(String(body.id || ""), !!body.on);
+        return json({ ok: true });
+      }
+      if (path === "/api/admin/delete-room") {
+        const code = String(body.code || "").toLowerCase();
+        if (!ROOM_RE.test(code)) return json({ error: "Bad room." }, { status: 400 });
+        await env.ROOMS.get(env.ROOMS.idFromName(code)).closeRoom("An admin");
+        await registry(env).removeRoom(code);
+        return json({ ok: true });
+      }
+      return json({ error: "Not found" }, { status: 404 });
+    }
+
     if (path === "/api/logout" && request.method === "POST") {
       const secure = url.protocol === "https:" ? "; Secure" : "";
       return json({ ok: true }, { headers: { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` } });
@@ -320,6 +396,26 @@ export class User extends DurableObject {
   }
 }
 
+// ---------- one Durable Object for the whole site: permanent rooms, room makers, known users ----------
+export class Registry extends DurableObject {
+  async rooms() { return (await this.ctx.storage.get("rooms")) || {}; }
+  async addRoom(r) { const rooms = await this.rooms(); rooms[r.code] = r; await this.ctx.storage.put("rooms", rooms); }
+  async removeRoom(code) { const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms); }
+  async renameRoom(code, name) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].name = name; await this.ctx.storage.put("rooms", rooms); } }
+  async makers() { return (await this.ctx.storage.get("makers")) || {}; }
+  async isMaker(uid) { return !!(await this.makers())[uid]; }
+  async setMaker(uid, on) { const m = await this.makers(); if (on) m[uid] = true; else delete m[uid]; await this.ctx.storage.put("makers", m); }
+  async users() { return (await this.ctx.storage.get("users")) || {}; }
+  async touchUser(uid, info) {
+    const u = await this.users();
+    const prev = u[uid];
+    // Only write when something changed or it's been an hour, to keep writes low.
+    if (prev && prev.name === info.name && prev.discord === info.discord && Date.now() - prev.lastSeen < 3600000) return;
+    u[uid] = { ...info, lastSeen: Date.now() };
+    await this.ctx.storage.put("users", u);
+  }
+}
+
 export class Room extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -349,7 +445,10 @@ export class Room extends DurableObject {
       this.mods = (await this.ctx.storage.get("mods")) || [];
       this.bans = (await this.ctx.storage.get("bans")) || {};
       this.roomName = (await this.ctx.storage.get("roomName")) || "";
-      this.closed = !!(await this.ctx.storage.get("closed"));
+      this.closed = false;
+      this.type = (await this.ctx.storage.get("type")) || "temp"; // temp | saved | official
+      this.code = (await this.ctx.storage.get("code")) || null;
+      this.theme = (await this.ctx.storage.get("theme")) || "";
     });
   }
 
@@ -359,7 +458,9 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(server);
     let who = {};
     try { who = JSON.parse(decodeURIComponent(request.headers.get("X-User") || "")); } catch {}
-    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, joinedAt: Date.now() });
+    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, admin: !!who.admin, joinedAt: Date.now() });
+    const code = request.headers.get("X-Room");
+    if (code && code !== this.code) { this.code = code; await this.ctx.storage.put("code", code); }
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -389,16 +490,65 @@ export class Room extends DurableObject {
     return this.closed ? "" : this.roomName;
   }
   async getInfo() {
-    return { name: this.roomName, closed: this.closed };
+    const playing = !!this.mediaKey() && this.state.playing;
+    return { name: this.roomName, type: this.type, theme: this.theme, playing, title: this.state.title, viewers: this.users().length };
+  }
+  // Set up a permanent room (called by the Worker when a room maker creates one).
+  async init({ code, type, name, theme, hostId }) {
+    this.code = code; this.type = type; this.roomName = name; this.theme = theme || ""; this.hostId = hostId; this.ownerId = hostId;
+    await this.ctx.storage.put({ code, type, roomName: name, theme: this.theme, hostId, ownerId: hostId });
+  }
+  // Admin delete, or the warden pressing Close room.
+  async closeRoom(byName, reason = "closed") {
+    const ids = new Set(this.users().map((u) => u.id));
+    for (const id of ids) this.boot(id, { type: "closed", by: byName, reason });
+    const wasPermanent = this.type !== "temp";
+    const code = this.code;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    // Start fresh: if anyone opens this link again it's a brand-new everyday room.
+    this.state = { kind: "youtube", videoId: null, url: null, ref: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
+    this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = "";
+    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.code = null;
+    if (wasPermanent && code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).removeRoom(code).catch(() => {});
+  }
+  // Everyday rooms: stay open while the warden or any mod is here; 5 minutes after the last one leaves, they close.
+  staffOnline() {
+    return this.users().some((u) => this.isStaff(u.id));
+  }
+  async checkTempRoom() {
+    if (this.type !== "temp" || !this.hostId) return;
+    const pending = await this.ctx.storage.getAlarm();
+    if (this.staffOnline()) {
+      if (pending) { await this.ctx.storage.deleteAlarm(); this.system("A warden or mod is back, so the room stays open."); }
+    } else if (!pending) {
+      await this.ctx.storage.setAlarm(Date.now() + (Number(this.env.TEMP_CLOSE_SECONDS) || 300) * 1000);
+      if (this.users().length) this.system("The warden and mods have left. This room closes in 5 minutes unless one of them comes back.");
+    }
+  }
+  async alarm() {
+    if (this.type === "temp" && !this.staffOnline()) await this.closeRoom(null, "expired");
   }
   roleOf(id) {
     if (id === this.hostId) return "warden";
+    if (this.isAdminHere(id)) return "admin";
     if (this.mods.includes(id)) return "mod";
     if (id === this.tempId) return "temp";
     return null;
   }
+  isAdminHere(id) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.id === id && a.admin && !a.kicked) return true;
+    }
+    return false;
+  }
+  // The warden, or a site admin (admins are wardens everywhere).
+  isTop(id) {
+    return id === this.hostId || this.isAdminHere(id);
+  }
   isStaff(id) {
-    return id === this.hostId || this.mods.includes(id);
+    return this.isTop(id) || this.mods.includes(id);
   }
   // Everyone gets the user list; staff also get the ban list.
   pushUsers() {
@@ -429,6 +579,8 @@ export class Room extends DurableObject {
       hostId: this.hostId,
       settings: this.settings,
       roomName: this.roomName,
+      roomType: this.type,
+      theme: this.theme,
       serverTime: Date.now(),
     };
   }
@@ -552,6 +704,7 @@ export class Room extends DurableObject {
       this.send(ws, { type: "welcome", you: id, chat: this.chat });
       if (!wasPresent) this.system(`${name} wandered in.`);
       await this.ensureHost();
+      await this.checkTempRoom();
       const changed = this.updateTemp();
       if (changed) this.broadcast(this.snapshot()); else this.send(ws, this.snapshot());
       this.pushUsers();
@@ -741,7 +894,7 @@ export class Room extends DurableObject {
       }
 
       case "settings": {
-        if (a.id !== this.hostId) return;
+        if (!this.isTop(a.id)) return;
         if ("openPlayback" in msg) {
           this.settings.openPlayback = !!msg.openPlayback;
           this.system(this.settings.openPlayback ? "Everyone can control playback now." : "Only the warden and mods can control playback now.");
@@ -757,7 +910,7 @@ export class Room extends DurableObject {
 
       case "mod": {
         // Only the warden can add or remove moderators.
-        if (a.id !== this.hostId) return;
+        if (!this.isTop(a.id)) return;
         const target = this.users().find((u) => u.id === msg.id);
         if (!target || target.id === this.hostId) return;
         const has = this.mods.includes(target.id);
@@ -777,7 +930,8 @@ export class Room extends DurableObject {
         const targetId = String(msg.id || "");
         if (!targetId || targetId === a.id || targetId === this.hostId) return;
         // Moderators can't remove other moderators; only the warden can.
-        const actorIsTop = a.id === this.hostId;
+        const actorIsTop = this.isTop(a.id);
+        if (this.isAdminHere(targetId)) return this.send(ws, { type: "error", text: "Admins can't be removed." });
         if (this.mods.includes(targetId) && !actorIsTop) return this.send(ws, { type: "error", text: "Only the warden can remove a moderator." });
         const target = this.users().find((u) => u.id === targetId);
         const targetName = target ? target.name : (msg.name || "Someone");
@@ -797,12 +951,13 @@ export class Room extends DurableObject {
       }
 
       case "rename_room": {
-        if (a.id !== this.hostId) return;
+        if (!this.isTop(a.id)) return;
         const name = String(msg.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
         if (name === this.roomName) return;
         this.roomName = name;
         await this.ctx.storage.put("roomName", name);
         this.system(name ? `${a.name} named the room “${name}”.` : `${a.name} cleared the room name.`);
+        if (this.type !== "temp" && this.code && name) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).renameRoom(this.code, name).catch(() => {});
         this.broadcast(this.snapshot());
         return;
       }
@@ -819,7 +974,7 @@ export class Room extends DurableObject {
       }
 
       case "make_host": {
-        if (a.id !== this.hostId) return;
+        if (!this.isTop(a.id)) return;
         const target = this.users().find((u) => u.id === msg.id);
         if (!target || target.id === a.id) return;
         // The old warden stays on as a moderator.
@@ -835,15 +990,9 @@ export class Room extends DurableObject {
       }
 
       case "close_room": {
-        // Warden only: remove everyone and shut the room for good.
-        if (a.id !== this.hostId) return;
-        const ids = new Set(this.users().map((u) => u.id));
-        for (const id of ids) this.boot(id, { type: "closed", by: a.name });
-        await this.ctx.storage.deleteAll();
-        await this.ctx.storage.put("closed", true);
-        this.closed = true;
-        this.state = { kind: "youtube", videoId: null, url: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
-        this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = ""; this.hostId = null; this.ownerId = null; this.tempId = null;
+        // Warden (or a site admin): remove everyone and wipe the room.
+        if (!this.isTop(a.id)) return;
+        await this.closeRoom(a.name);
         return;
       }
     }
@@ -876,6 +1025,7 @@ export class Room extends DurableObject {
       return;
     }
     this.system(`${a.name} left.`);
+    await this.checkTempRoom();
     this.updateTemp();
     this.pushUsers();
     this.broadcast(this.snapshot());
