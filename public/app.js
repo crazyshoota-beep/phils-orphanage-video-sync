@@ -1100,11 +1100,16 @@ function startRoom(code, name, color) {
     document.addEventListener("pointercancel", up);
   }
 
+  $("#viewersMini").onclick = () => {
+    const open = !document.body.classList.contains("show-viewers");
+    document.body.classList.toggle("show-viewers", open);
+    if (open) { const t = document.querySelector('.tab[data-tab="chat"]'); if (t && !t.classList.contains("active")) t.click(); }
+  };
   const ROLE_LABEL = { warden: "warden", admin: "admin", mod: "mod", temp: "in charge" };
   function renderUsers() {
     const ul = $("#userList");
     ul.innerHTML = "";
-    $("#userCount").textContent = users.length;
+    $("#userCount").textContent = users.length; $("#userCountMini").textContent = users.length;
     for (const u of users) {
       const li = document.createElement("li");
       const n = document.createElement("span"); n.className = "uname"; n.textContent = u.name + (u.id === myId ? " (you)" : "");
