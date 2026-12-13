@@ -454,3 +454,10 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .rc-top { align-items: center !important; }
 .rc-top .rc-name { flex: 1; }
 .off-icon { width: 20px; height: 20px; border-radius: 5px; object-fit: cover; flex: none; }
+
+/* ---------- ✎ edit buttons on room lists ---------- */
+.edit-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: #2a2a2a; color: var(--dim); font-size: 13px; cursor: pointer; flex: none; }
+.edit-badge:hover { background: #3a3a3a; color: var(--text); }
+.room-card { position: relative; }
+.room-card .edit-badge { position: absolute; right: 10px; bottom: 10px; }
+.off-item .edit-badge { width: 22px; height: 22px; font-size: 11px; }

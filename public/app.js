@@ -179,6 +179,21 @@ async function shrinkImage(file, kind) {
   throw new Error("Couldn't make that image small enough.");
 }
 
+// Can I edit this room (from a room list)? Official: creators. Permanent: its maker or an admin.
+function mayEdit(r) {
+  if (!me || !r) return false;
+  if (r.type === "official") return !!me.isCreator;
+  if (r.type === "saved") return !!me.isAdmin || r.createdById === me.id;
+  return false;
+}
+// A small ✎ button for room cards/rows that are links themselves.
+function editBadge(code) {
+  const b = document.createElement("span");
+  b.className = "edit-badge"; b.textContent = "✎"; b.title = "Edit room";
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); location.href = `/r/${code}?edit=1`; });
+  return b;
+}
+
 // ---------- Official rooms drop-down (top bar, every page) ----------
 (function officialMenu() {
   const btn = $("#officialBtn"), list = $("#officialList");
@@ -194,6 +209,7 @@ async function shrinkImage(file, kind) {
       const name = document.createElement("span"); name.className = "off-name"; name.textContent = r.name;
       const info = document.createElement("span"); info.className = "off-info"; info.textContent = r.viewers ? `${r.viewers} watching` : r.nowPlaying ? "▶" : "";
       a.append(dot, name, info);
+      if (mayEdit(r)) a.append(editBadge(r.code));
       list.appendChild(a);
     }
   }
@@ -269,6 +285,7 @@ function renderChannels() {
     const watch = document.createElement("div"); watch.className = "rc-watch";
     watch.textContent = r.viewers ? `${r.viewers} watching` : "Empty";
     a.append(top, now, watch);
+    if (mayEdit(r)) { a.classList.add("has-edit"); a.append(editBadge(r.code)); }
     grid.appendChild(a);
   }
 }
@@ -517,8 +534,10 @@ async function loadRooms() {
     meta.textContent = r.alive ? `${typeLabel[r.type] || "Room"} · ${timeAgo(r.lastVisited)}` : `closed · you were there ${when}`;
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
     x.hidden = mineCodes.has(r.code) && r.alive;
-    if (mineCodes.has(r.code) && r.alive) {
+    const reg = all.find((x) => x.code === r.code);
+    if (r.alive && reg && mayEdit(reg)) {
       const ed = document.createElement("a"); ed.className = "ctl edit-link"; ed.href = `/r/${r.code}?edit=1`; ed.textContent = "✎ Edit";
+      x.hidden = mineCodes.has(r.code);
       li.append(title, meta, ed, x);
       ul.appendChild(li);
       continue;
