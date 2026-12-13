@@ -199,7 +199,7 @@ async function handleInteraction(request, env, url) {
         "`/sync delete <room code>`: delete a permanent room",
         "",
         `Website: ${site}`,
-      ].join("\n"), true, true);
+      ].join("\n"));
     case "watch": {
       const name = String(opt("name") || "").trim().slice(0, 40);
       const code = `${slugify(name || "watch")}-${Math.random().toString(36).slice(2, 6)}`;
