@@ -1310,14 +1310,7 @@ function startRoom(code, name, color) {
     e.target.value = name;
     sendProfile();
   });
-  const sw = $("#swatches");
-  for (const c of COLORS) {
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "swatch" + (c === color ? " on" : "");
-    b.style.background = c; b.title = c;
-    b.onclick = () => { color = c; sw.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === b)); sendProfile(); };
-    sw.appendChild(b);
-  }
+  // (Chat colour is changed on your profile → Settings, not here.)
 
   // Browsers block sound until the page has been clicked once.
   activated = !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
