@@ -463,13 +463,25 @@ export class Room extends DurableObject {
     return !!this.settings.openPlayback || this.isStaff(a.id);
   }
   mediaKey() {
-    return (this.state.kind === "file" ? this.state.url : this.state.videoId) || null;
+    const st = this.state;
+    if (!st.kind || st.kind === "youtube") return st.videoId || null;
+    if (st.kind === "file") return st.url || null;
+    return st.ref ? `${st.kind}:${st.ref}` : null;
+  }
+  async oembedTitle(endpoint) {
+    try {
+      const r = await fetch(endpoint, { headers: { "User-Agent": "Mozilla/5.0 PhilsOrphanageVideoSync" } });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return typeof j.title === "string" ? j.title.slice(0, 200) : null;
+    } catch { return null; }
   }
   async setVideo(item) {
     this.state = {
       kind: item.kind || "youtube",
       videoId: item.videoId || null,
       url: item.url || null,
+      ref: item.ref || null,
       title: item.title || null,
       playing: true,
       position: 0,
@@ -560,7 +572,24 @@ export class Room extends DurableObject {
       case "queue_add": {
         if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
         let item;
-        if (msg.url) {
+        const kind = msg.kind || (msg.url ? "file" : "youtube");
+        if (kind === "vimeo") {
+          const ref = String(msg.ref || "");
+          if (!/^https:\/\/vimeo\.com\/\d+(\/[0-9a-f]+)?$/.test(ref)) return this.send(ws, { type: "error", text: "That Vimeo link doesn't look right." });
+          const title = (await this.oembedTitle(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(ref)}`)) || "Vimeo video";
+          item = { kind, ref, title, addedBy: a.name };
+        } else if (kind === "soundcloud") {
+          const ref = String(msg.ref || "");
+          if (!/^https:\/\/soundcloud\.com\/[^\s?#]+$/.test(ref) || ref.length > 500) return this.send(ws, { type: "error", text: "That SoundCloud link doesn't look right." });
+          const title = (await this.oembedTitle(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(ref)}`)) || "SoundCloud track";
+          item = { kind, ref, title, addedBy: a.name };
+        } else if (kind === "twitch") {
+          const ref = String(msg.ref || "");
+          const m = ref.match(/^(channel:[a-z0-9_]{3,25}|video:\d{1,15})$/);
+          if (!m) return this.send(ws, { type: "error", text: "That Twitch link doesn't look right." });
+          const [t, v] = ref.split(":");
+          item = { kind, ref, title: t === "channel" ? `${v} on Twitch (live)` : `Twitch video ${v}`, addedBy: a.name };
+        } else if (msg.url) {
           // Direct link to a media file (mp4, mp3, webm...): everyone's browser plays it itself.
           const url = String(msg.url).trim();
           let u;

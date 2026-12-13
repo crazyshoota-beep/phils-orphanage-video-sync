@@ -354,7 +354,14 @@ function startRoom(code, name, color) {
 
   // ---- Players: YouTube embed, or a plain <video> for direct media links ----
   // Both are wrapped in the same small interface so the sync logic doesn't care which is in use.
-  const mediaKey = (st) => (!st ? null : st.kind === "file" ? st.url : st.videoId) || null;
+  // One key per item, the same on the server: YouTube id, file URL, or "kind:ref" for Vimeo/SoundCloud/Twitch.
+  const mediaKey = (st) => {
+    if (!st) return null;
+    if (!st.kind || st.kind === "youtube") return st.videoId || null;
+    if (st.kind === "file") return st.url || null;
+    return st.ref ? `${st.kind}:${st.ref}` : null;
+  };
+  const isLive = (st) => !!st && st.kind === "twitch" && String(st.ref || "").startsWith("channel:");
   const AUDIO_RE = /\.(mp3|wav|m4a|flac|aac|opus|oga)(\?|#|$)/i;
   const fileEl = $("#filePlayer");
   let ytPlayer = null, ytReadyFlag = false, ytState = -1;
@@ -429,13 +436,133 @@ function startRoom(code, name, color) {
     if (current === FILEP && fileEl.getAttribute("src")) toast("That link couldn't be played. It needs to point straight at a media file (mp4, webm, mp3…).");
   });
 
+  // ---- Vimeo, SoundCloud and Twitch: their official embed players, loaded on first use ----
+  const scriptCache = {};
+  const loadScript = (src) => (scriptCache[src] ||= new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  }));
+  // Some embeds only report time now and then, so keep a small clock that runs between reports.
+  const makeClock = () => ({
+    t: 0, at: performance.now(), on: false,
+    set(t, on) { this.t = t; this.at = performance.now(); if (on !== undefined) this.on = on; },
+    get() { return this.t + (this.on ? (performance.now() - this.at) / 1000 : 0); },
+  });
+  const blocked = (e) => { if (e && e.name === "NotAllowedError") { activated = false; $("#unlock").hidden = false; } };
+  const notify = (P, st) => { if (current === P) onMediaState(st); };
+
+  // Vimeo
+  let vimeo = null, vStatus = "idle";
+  const vClock = makeClock();
+  const VIMEOP = {
+    ready: () => true,
+    async load(st, start, playing) {
+      await loadScript("https://player.vimeo.com/api/player.js");
+      if (!vimeo) {
+        vimeo = new Vimeo.Player("vimeoHost", { url: st.ref, autoplay: playing, playsinline: true });
+        vimeo.on("play", () => { vStatus = "playing"; vClock.set(vClock.get(), true); notify(VIMEOP, "playing"); });
+        vimeo.on("pause", (d) => { vStatus = "paused"; vClock.set(d.seconds, false); notify(VIMEOP, "paused"); });
+        vimeo.on("ended", () => { vStatus = "ended"; vClock.set(vClock.get(), false); notify(VIMEOP, "ended"); });
+        vimeo.on("timeupdate", (d) => vClock.set(d.seconds));
+        vimeo.on("bufferstart", () => { if (vStatus === "playing") vStatus = "buffering"; });
+        vimeo.on("bufferend", () => { if (vStatus === "buffering") vStatus = "playing"; });
+        vimeo.on("error", () => { if (current === VIMEOP) toast("That Vimeo video can't be played here (it may not allow embedding)."); });
+      } else {
+        await vimeo.loadVideo(st.ref).catch(() => {});
+      }
+      vStatus = "paused";
+      vClock.set(start, false);
+      vimeo.setCurrentTime(start).catch(() => {});
+      if (playing) VIMEOP.play();
+    },
+    status: () => vStatus,
+    time: () => vClock.get(),
+    seek: (t) => { vClock.set(t); if (vimeo) vimeo.setCurrentTime(t).catch(() => {}); },
+    play: () => { if (vimeo) vimeo.play().catch(blocked); },
+    pause: () => { if (vimeo) vimeo.pause().catch(() => {}); },
+    stop: () => { if (vimeo) vimeo.pause().catch(() => {}); vStatus = "idle"; },
+  };
+
+  // SoundCloud
+  let sc = null, scStatus = "idle", scAfterLoad = null;
+  const scClock = makeClock();
+  const SCP = {
+    ready: () => true,
+    async load(st, start, playing) {
+      await loadScript("https://w.soundcloud.com/player/api.js");
+      scAfterLoad = () => {
+        sc.seekTo(start * 1000); scClock.set(start, false); scStatus = "paused";
+        if (playing) sc.play();
+      };
+      const opts = "&visual=true&hide_related=true&show_comments=false&show_reposts=false&auto_play=false";
+      if (!sc) {
+        const f = $("#scFrame");
+        f.src = "https://w.soundcloud.com/player/?url=" + encodeURIComponent(st.ref) + opts;
+        sc = SC.Widget(f);
+        const E = SC.Widget.Events;
+        sc.bind(E.READY, () => { if (scAfterLoad) scAfterLoad(); });
+        sc.bind(E.PLAY, () => { scStatus = "playing"; scClock.set(scClock.get(), true); notify(SCP, "playing"); });
+        sc.bind(E.PAUSE, (e) => { scStatus = "paused"; scClock.set((e && e.currentPosition || 0) / 1000, false); notify(SCP, "paused"); });
+        sc.bind(E.FINISH, () => { scStatus = "ended"; scClock.set(scClock.get(), false); notify(SCP, "ended"); });
+        sc.bind(E.PLAY_PROGRESS, (e) => scClock.set(e.currentPosition / 1000));
+        sc.bind(E.ERROR, () => { if (current === SCP) toast("That SoundCloud track can't be played here."); });
+      } else {
+        sc.load(st.ref, { visual: true, hide_related: true, show_comments: false, auto_play: false, callback: () => scAfterLoad && scAfterLoad() });
+      }
+    },
+    status: () => scStatus,
+    time: () => scClock.get(),
+    seek: (t) => { scClock.set(t); if (sc) sc.seekTo(t * 1000); },
+    play: () => { if (sc) sc.play(); },
+    pause: () => { if (sc) sc.pause(); },
+    stop: () => { if (sc) sc.pause(); scStatus = "idle"; },
+  };
+
+  // Twitch: live channels (everyone just watches live) and past broadcasts (synced like a video)
+  let tw = null, twEnded = false;
+  const TWP = {
+    ready: () => true,
+    async load(st, start, playing) {
+      await loadScript("https://player.twitch.tv/js/embed/v1.js");
+      const [type, val] = String(st.ref).split(":");
+      twEnded = false;
+      if (!tw) {
+        const opts = { width: "100%", height: "100%", parent: [location.hostname], autoplay: playing, muted: false };
+        if (type === "channel") opts.channel = val; else opts.video = val;
+        tw = new Twitch.Player("twitchHost", opts);
+        tw.addEventListener(Twitch.Player.PLAY, () => notify(TWP, "playing"));
+        tw.addEventListener(Twitch.Player.PAUSE, () => notify(TWP, "paused"));
+        tw.addEventListener(Twitch.Player.ENDED, () => { twEnded = true; notify(TWP, "ended"); });
+        tw.addEventListener(Twitch.Player.READY, () => {
+          if (type === "video" && start > 1) tw.seek(start);
+          if (playing) tw.play(); else tw.pause();
+        });
+      } else {
+        if (type === "channel") tw.setChannel(val); else tw.setVideo(val, start);
+        if (playing) tw.play(); else tw.pause();
+      }
+    },
+    status() {
+      if (!tw) return "idle";
+      if (twEnded || (tw.getEnded && tw.getEnded())) return "ended";
+      return tw.isPaused() ? "paused" : "playing";
+    },
+    time: () => (tw && tw.getCurrentTime ? tw.getCurrentTime() || 0 : 0),
+    seek: (t) => { if (tw && !isLive(state)) tw.seek(t); },
+    play: () => { if (tw) tw.play(); },
+    pause: () => { if (tw) tw.pause(); },
+    stop: () => { if (tw) tw.pause(); },
+  };
+
   let current = null;     // which player is active
   let lastStatus = "idle";
-  const playerFor = (st) => (st && st.kind === "file" ? FILEP : YTP);
+  const playerFor = (st) => ({ file: FILEP, vimeo: VIMEOP, soundcloud: SCP, twitch: TWP }[st && st.kind] || YTP);
 
   function showPlayer(kind) {
     $("#player").style.visibility = kind === "youtube" ? "visible" : "hidden";
     fileEl.hidden = kind !== "file";
+    $("#vimeoHost").hidden = kind !== "vimeo";
+    $("#scFrame").hidden = kind !== "soundcloud";
+    $("#twitchHost").hidden = kind !== "twitch";
     const audio = kind === "file" && AUDIO_RE.test(state.url || "");
     $("#audioCard").hidden = !audio;
     if (audio) $("#audioTitle").textContent = state.title || "Audio";
@@ -457,7 +584,7 @@ function startRoom(code, name, color) {
       if (current && current !== P) current.stop();
       current = P;
       loadedId = key;
-      showPlayer(state.kind === "file" ? "file" : "youtube");
+      showPlayer(state.kind || "youtube");
       suppress(2500);
       P.load(state, state.playing ? exp : state.position, state.playing);
       lastCur = null;
@@ -466,7 +593,7 @@ function startRoom(code, name, color) {
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
-    if (Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
+    if (!isLive(state) && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       suppress();
       P.seek(exp);
       lastCur = exp;
@@ -506,7 +633,7 @@ function startRoom(code, name, color) {
     const st = current.status();
     const cur = current.time();
     const advancing = st === "playing";
-    if (lastCur !== null && !suppressed() && now - lastSent > 800) {
+    if (!isLive(state) && lastCur !== null && !suppressed() && now - lastSent > 800) {
       const jump = cur - lastCur - (advancing ? dt : 0);
       if (Math.abs(jump) > 1.5 && Math.abs(cur - expected()) > 1.5) {
         lastCur = cur;
@@ -545,9 +672,9 @@ function startRoom(code, name, color) {
     queue.forEach((item, i) => {
       const li = document.createElement("li");
       let img;
-      if (item.kind === "file") {
-        img = document.createElement("div"); img.className = "file-thumb";
-        img.textContent = AUDIO_RE.test(item.url) ? "♪" : "▶";
+      if (item.kind && item.kind !== "youtube") {
+        img = document.createElement("div"); img.className = "file-thumb " + item.kind;
+        img.textContent = { vimeo: "V", soundcloud: "♪", twitch: "◉" }[item.kind] || (AUDIO_RE.test(item.url || "") ? "♪" : "▶");
       } else {
         img = document.createElement("img");
         img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy";
@@ -709,14 +836,29 @@ function startRoom(code, name, color) {
   // A YouTube link, or any other http(s) link treated as a direct media file.
   function parseMedia(input) {
     const id = parseYouTube(input);
-    if (id) return { videoId: id };
+    if (id) return { kind: "youtube", videoId: id };
     const s = input.trim();
-    if (/^https?:\/\/\S+$/i.test(s)) return { url: s };
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(s) ? s : "https://" + s); } catch { return null; }
+    const host = u.hostname.replace(/^(www|m)\./, "");
+    if (host === "vimeo.com" || host === "player.vimeo.com") {
+      const m = u.pathname.match(/(\d{5,})(?:\/([0-9a-f]{6,}))?/);
+      const h = u.searchParams.get("h");
+      if (m) return { kind: "vimeo", ref: `https://vimeo.com/${m[1]}${m[2] ? "/" + m[2] : h ? "/" + h : ""}` };
+    }
+    if (host === "soundcloud.com" && u.pathname.split("/").filter(Boolean).length >= 2) return { kind: "soundcloud", ref: `https://soundcloud.com${u.pathname.replace(/\/$/, "")}` };
+    if (host === "twitch.tv") {
+      const v = u.pathname.match(/^\/videos\/(\d+)/);
+      if (v) return { kind: "twitch", ref: "video:" + v[1] };
+      const c = u.pathname.match(/^\/([A-Za-z0-9_]{3,25})\/?$/);
+      if (c) return { kind: "twitch", ref: "channel:" + c[1].toLowerCase() };
+    }
+    if (/^https?:\/\/\S+$/i.test(s)) return { kind: "file", url: s };
     return null;
   }
   function addVideo(mode) {
     const media = parseMedia($("#urlInput").value);
-    if (!media) return toast("Paste a YouTube link, or a direct link to a media file (mp4, mp3, webm…).");
+    if (!media) return toast("Paste a YouTube, Vimeo, SoundCloud or Twitch link, or a direct link to a media file.");
     send({ type: mode, ...media });
     $("#urlInput").value = "";
     toast(mode === "load" ? "Playing now." : "Added to the playlist.");

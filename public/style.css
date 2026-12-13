@@ -311,3 +311,13 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .close-room:hover { background: #2b1510; }
 #roomSettings { display: grid; gap: 8px; }
 #urlInput:disabled { cursor: not-allowed; }
+
+/* ---------- Vimeo / SoundCloud / Twitch ---------- */
+.embed-host { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.embed-host iframe { width: 100% !important; height: 100% !important; border: 0; }
+.source.vimeo { color: #1ab7ea; font-style: italic; font-weight: 700; font-size: 17px; }
+.source.soundcloud { color: #ff5500; }
+.source.twitch { color: #9146ff; font-weight: 700; }
+.file-thumb.vimeo { color: #1ab7ea; font-weight: 700; }
+.file-thumb.soundcloud { color: #ff5500; }
+.file-thumb.twitch { color: #9146ff; }

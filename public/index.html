@@ -35,6 +35,9 @@
           <a href="https://www.youtube.com" target="_blank" rel="noopener" class="source yt" data-tip="youtube.com or youtu.be links, Shorts and live streams">
             <span class="yt-mark"><svg viewBox="0 0 24 24"><path d="M9 7.5v9l7.5-4.5z"/></svg></span>YouTube
           </a>
+          <a href="https://vimeo.com" target="_blank" rel="noopener" class="source vimeo" data-tip="vimeo.com links">vimeo</a>
+          <a href="https://soundcloud.com" target="_blank" rel="noopener" class="source soundcloud" data-tip="soundcloud.com track links">SoundCloud</a>
+          <a href="https://www.twitch.tv" target="_blank" rel="noopener" class="source twitch" data-tip="twitch.tv channels (live) and twitch.tv/videos links">Twitch</a>
           <span class="source direct" data-tip="mp4, mp3, wav, ogg, webm, m4a, flac">Direct Link</span>
         </div>
       </form>
@@ -122,6 +125,9 @@
       <div class="player-frame">
         <div id="player"></div>
         <video id="filePlayer" class="file-player" playsinline controls preload="auto" hidden></video>
+        <div id="vimeoHost" class="embed-host" hidden></div>
+        <iframe id="scFrame" class="embed-host" allow="autoplay" title="SoundCloud player" hidden></iframe>
+        <div id="twitchHost" class="embed-host" hidden></div>
         <div id="audioCard" class="audio-card" hidden><div class="audio-note">♪</div><div id="audioTitle"></div></div>
         <div id="emptyPlayer" class="empty-player"><div>No Video<button class="empty-invite" id="emptyInvite" hidden>Share room</button></div></div>
         <button id="unlock" class="unlock" hidden>Click to join the show</button>
