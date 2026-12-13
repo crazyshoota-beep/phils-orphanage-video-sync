@@ -88,6 +88,14 @@ async function signOut() {
 }
 $("#menuSignOut").addEventListener("click", signOut);
 
+// Neon: colour + brightness (5-100%) -> border colour (--n) and glow colour (--ng)
+function setNeon(el, hex, glow = 30) {
+  if (!hex) { el.style.removeProperty("--n"); el.style.removeProperty("--ng"); return; }
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, k = Math.max(5, Math.min(100, glow)) / 100;
+  el.style.setProperty("--n", `rgba(${r},${g},${b},${(0.25 + 0.75 * k).toFixed(2)})`);
+  el.style.setProperty("--ng", `rgba(${r},${g},${b},${k.toFixed(2)})`);
+}
+
 // ---------- Create room box (home page and My Rooms) ----------
 const NEON = ["#ff3b3b", "#ff8a00", "#ffd600", "#39ff14", "#00e5ff", "#2f7bff", "#a259ff", "#ff2bd6", "#ffffff"];
 let crType = "temp", crAccent = "";
@@ -110,7 +118,7 @@ function setCrType(t) {
   const box = $("#crAccents");
   crAccent = NEON[4];
   for (const c of NEON) {
-    const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon" + (c === crAccent ? " on" : ""); b.style.background = c; b.style.setProperty("--n", c); b.title = c;
+    const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon" + (c === crAccent ? " on" : ""); b.style.background = c; b.style.setProperty("--sw", c); b.title = c;
     b.onclick = () => { crAccent = c; box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === b)); };
     box.append(b);
   }
@@ -187,7 +195,7 @@ function renderChannels() {
     a.href = `/r/${r.code}`;
     a.className = "room-card " + r.type;
     if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
-    if (r.accent) { a.classList.add("neon"); a.style.setProperty("--n", r.accent); }
+    if (r.accent) { a.classList.add("neon"); setNeon(a, r.accent, r.glow || 30); }
     const top = document.createElement("div"); top.className = "rc-top";
     const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
     const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
@@ -369,6 +377,17 @@ function renderAccountCard() {
 
 async function loadAdmin() {
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // Discord bot box
+  $("#botStatus").textContent = me.botReady ? "The bot is set up. Add it to your servers, then register the commands once." : "The bot isn't connected yet: add DISCORD_PUBLIC_KEY and DISCORD_BOT_TOKEN in Cloudflare.";
+  $("#botInvite").hidden = !me.discordAppId;
+  if (me.discordAppId) $("#botInvite").href = `https://discord.com/oauth2/authorize?client_id=${me.discordAppId}&scope=bot+applications.commands&permissions=2048`;
+  $("#botRegister").disabled = !me.botReady;
+  $("#botRegister").onclick = async () => {
+    $("#botMsg").textContent = "Registering…";
+    const r = await post("/api/admin/register-commands", {});
+    const j = await r.json().catch(() => ({}));
+    $("#botMsg").textContent = r.ok ? "Done! Type /sync in Discord (it can take a minute to appear)." : j.error || "Something went wrong.";
+  };
   const users = await fetch("/api/admin/users").then((r) => r.json()).catch(() => []);
   const ul = $("#adminUsers"); ul.innerHTML = "";
   for (const u of users) {
@@ -443,7 +462,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "";
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "", roomGlow = 30;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -510,9 +529,10 @@ function startRoom(code, name, color) {
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
         roomType = m.roomType || "temp";
-        document.body.style.setProperty("--n", m.accent || "transparent");
+        setNeon(document.body, m.accent || "", m.glow || 30);
         document.body.classList.toggle("room-neon", !!m.accent);
         roomAccent = m.accent || "";
+        roomGlow = m.glow || 30;
         // (Official room themes will be added here later; website themes never apply to rooms.)
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
@@ -967,6 +987,7 @@ function startRoom(code, name, color) {
     $("#anyoneShares").checked = !!settings.anyoneShares;
     $("#anyoneShares").disabled = !isTop();
     $("#closeRoom").hidden = !isTop();
+    $("#closeRoom").textContent = roomType === "temp" ? "Close room" : "Delete room";
     const canShare = isStaff() || !!settings.anyoneShares;
     $("#copyLink").hidden = !canShare;
     $("#emptyInvite").hidden = !canShare;
@@ -1025,13 +1046,20 @@ function startRoom(code, name, color) {
     if (!show) return;
     const box = $("#roomNeon");
     if (!box.children.length) {
+      const off = document.createElement("button"); off.type = "button"; off.className = "swatch none"; off.dataset.c = ""; off.title = "No neon"; off.textContent = "off";
+      off.onclick = () => send({ type: "set_accent", accent: "" });
+      box.append(off);
+      $("#neonGlow").addEventListener("input", (e) => { $("#neonGlowVal").textContent = e.target.value + "%"; setNeon(document.body, roomAccent, +e.target.value); });
+      $("#neonGlow").addEventListener("change", (e) => send({ type: "set_accent", glow: +e.target.value }));
       for (const c of NEON) {
-        const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon"; b.dataset.c = c; b.style.background = c; b.style.setProperty("--n", c); b.title = c;
+        const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon"; b.dataset.c = c; b.style.background = c; b.style.setProperty("--sw", c); b.title = c;
         b.onclick = () => send({ type: "set_accent", accent: c });
         box.append(b);
       }
     }
     box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x.dataset.c === roomAccent));
+    if (document.activeElement !== $("#neonGlow")) { $("#neonGlow").value = roomGlow; $("#neonGlowVal").textContent = roomGlow + "%"; }
+    $("#neonGlow").disabled = !roomAccent;
   }
 
   function renderRoomName() {
@@ -1217,7 +1245,8 @@ function startRoom(code, name, color) {
   });
   $("#openPlayback").addEventListener("change", (e) => send({ type: "settings", openPlayback: e.target.checked }));
   $("#closeRoom").onclick = () => {
-    if (confirm("Close this room for everyone? Everyone in it will be removed and the link will stop working.")) send({ type: "close_room" });
+    const msg = roomType === "temp" ? "Close this room for everyone? Everyone in it will be removed." : "Delete this permanent room? Everyone is removed and its playlist is wiped for good.";
+    if (confirm(msg)) send({ type: "close_room" });
   };
   $("#anyoneShares").addEventListener("change", (e) => send({ type: "settings", anyoneShares: e.target.checked }));
   // ---- Invite / share ----

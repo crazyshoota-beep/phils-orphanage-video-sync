@@ -77,9 +77,18 @@ function isAdminProfile(env, p) {
   // Site username accounts can be made admins too, written as "user:name" in ADMINS.
   return !!p.login && extra.includes("user:" + String(p.login).toLowerCase());
 }
+// Rights given with the Discord bot are stored by Discord user ID.
+async function discordRole(env, profile) {
+  const id = profile && profile.discord && profile.discord.id;
+  return id ? await registry(env).discordRole(id) : null;
+}
+async function isAdminAsync(env, profile) {
+  return isAdminProfile(env, profile) || (await discordRole(env, profile)) === "admin";
+}
 async function rolesFor(env, uid, profile) {
-  const admin = isAdminProfile(env, profile);
-  const maker = admin || (await registry(env).isMaker(uid));
+  const dr = await discordRole(env, profile);
+  const admin = isAdminProfile(env, profile) || dr === "admin";
+  const maker = admin || dr === "maker" || (await registry(env).isMaker(uid));
   return { isAdmin: admin, isMaker: maker };
 }
 const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
@@ -91,6 +100,113 @@ async function ensureUser(env, request, url) {
   uid = "g_" + crypto.randomUUID();
   await userStub(env, uid).init({ name: makeName(), color: pick(COLORS) });
   return { uid, setCookie: await sessionCookie(env, url, uid) };
+}
+
+// ======================= Discord bot =======================
+// Discord sends slash commands to /api/discord/interactions. Needs DISCORD_PUBLIC_KEY (Text) and
+// DISCORD_BOT_TOKEN (Secret) in Cloudflare, plus DISCORD_CLIENT_ID (already set for sign-in).
+const hexBytes = (h) => Uint8Array.from((h || "").match(/../g) || [], (x) => parseInt(x, 16));
+async function verifyDiscord(request, env, body) {
+  const sig = request.headers.get("X-Signature-Ed25519"), ts = request.headers.get("X-Signature-Timestamp");
+  if (!sig || !ts || !env.DISCORD_PUBLIC_KEY) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", hexBytes(env.DISCORD_PUBLIC_KEY), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, hexBytes(sig), new TextEncoder().encode(ts + body));
+  } catch {
+    try {
+      const key = await crypto.subtle.importKey("raw", hexBytes(env.DISCORD_PUBLIC_KEY), { name: "NODE-ED25519", namedCurve: "NODE-ED25519" }, false, ["verify"]);
+      return await crypto.subtle.verify("NODE-ED25519", key, hexBytes(sig), new TextEncoder().encode(ts + body));
+    } catch { return false; }
+  }
+}
+const reply = (content, ephemeral = true) => json({ type: 4, data: { content, flags: ephemeral ? 64 : 0, allowed_mentions: { parse: [] } } });
+const SYNC_COMMAND = {
+  name: "sync", description: "Video Sync website controls",
+  options: [
+    { type: 1, name: "watch", description: "Start a watch room and post the link", options: [{ type: 3, name: "name", description: "Room name", required: false }] },
+    { type: 1, name: "allow", description: "Let someone make permanent rooms", options: [{ type: 6, name: "user", description: "Who", required: true }] },
+    { type: 1, name: "remove", description: "Take away someone's website rights", options: [{ type: 6, name: "user", description: "Who", required: true }] },
+    { type: 1, name: "admin", description: "Make someone a website admin", options: [{ type: 6, name: "user", description: "Who", required: true }] },
+    { type: 1, name: "list", description: "Who has website rights" },
+    { type: 1, name: "rooms", description: "List permanent rooms" },
+    { type: 1, name: "delete", description: "Delete a permanent room", options: [{ type: 3, name: "room", description: "Room code (from /sync rooms)", required: true }] },
+  ],
+};
+async function registerCommands(env) {
+  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_CLIENT_ID) return { ok: false, error: "Add DISCORD_BOT_TOKEN in Cloudflare first." };
+  const r = await fetch(`https://discord.com/api/v10/applications/${env.DISCORD_CLIENT_ID}/commands`, {
+    method: "PUT", headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify([SYNC_COMMAND]),
+  });
+  return r.ok ? { ok: true } : { ok: false, error: `Discord said ${r.status}: ${(await r.text()).slice(0, 200)}` };
+}
+async function handleInteraction(request, env, url) {
+  const body = await request.text();
+  if (!(await verifyDiscord(request, env, body))) return new Response("Bad signature", { status: 401 });
+  const i = JSON.parse(body);
+  if (i.type === 1) return json({ type: 1 }); // Discord checking the endpoint
+  if (i.type !== 2 || !i.data || i.data.name !== "sync") return reply("Unknown command.");
+  const caller = (i.member && i.member.user) || i.user || {};
+  const sub = (i.data.options || [])[0] || {};
+  const opt = (n) => ((sub.options || []).find((o) => o.name === n) || {}).value;
+  const reg = registry(env);
+  const callerRole = await reg.discordRole(caller.id);
+  const callerIsAdmin = isAdminProfile(env, { discord: { username: caller.username } }) || callerRole === "admin";
+  const target = () => { const id = opt("user"); const u = (i.data.resolved && i.data.resolved.users && i.data.resolved.users[id]) || {}; return { id, username: u.username || id }; };
+  const adminOnly = () => reply("Only the website admins can do that.");
+  const site = url.origin;
+
+  switch (sub.name) {
+    case "watch": {
+      const name = String(opt("name") || "").trim().slice(0, 40);
+      const code = `${slugify(name || "watch")}-${Math.random().toString(36).slice(2, 6)}`;
+      const link = `${site}/r/${code}` + (name ? `?name=${encodeURIComponent(name)}` : "");
+      return reply(`🎬 **${name || "Watch room"}**, join here: ${link}\nWhoever opens it first is the warden.`, false);
+    }
+    case "allow": {
+      if (!callerIsAdmin) return adminOnly();
+      const t = target();
+      const cur = await reg.discordRole(t.id);
+      if (cur === "admin") return reply(`@${t.username} is already an admin.`);
+      await reg.setDiscordRole(t.id, "maker", t.username, caller.username);
+      return reply(`✅ @${t.username} can now make permanent rooms on ${site}. They just need to sign in with Discord.`);
+    }
+    case "remove": {
+      if (!callerIsAdmin) return adminOnly();
+      const t = target();
+      if (isAdminProfile(env, { discord: { username: t.username } })) return reply("You can't remove a main admin.");
+      await reg.setDiscordRole(t.id, null);
+      // also clear any switch set on the website's Admin tab
+      const users = await reg.users();
+      for (const [uid, u] of Object.entries(users)) if (u.discordId === t.id) await reg.setMaker(uid, false);
+      return reply(`🚫 @${t.username} no longer has website rights.`);
+    }
+    case "admin": {
+      if (!callerIsAdmin) return adminOnly();
+      const t = target();
+      await reg.setDiscordRole(t.id, "admin", t.username, caller.username);
+      return reply(`👑 @${t.username} is now a website admin.`);
+    }
+    case "list": {
+      const d = await reg.discordRoles();
+      const rows = Object.values(d).sort((a, b) => a.role.localeCompare(b.role)).map((r) => `• @${r.username}: ${r.role === "admin" ? "admin" : "can make rooms"}`);
+      return reply(`**Website admins:** @${ADMIN_DISCORD.join(", @")}\n` + (rows.length ? rows.join("\n") : "Nobody else has been given rights yet."));
+    }
+    case "rooms": {
+      const rooms = Object.values(await reg.rooms());
+      if (!rooms.length) return reply("No permanent rooms yet.");
+      return reply(rooms.map((r) => `• **${r.name}** (\`${r.code}\`) by ${r.createdBy}: ${site}/r/${r.code}`).join("\n"));
+    }
+    case "delete": {
+      if (!callerIsAdmin) return adminOnly();
+      const code = String(opt("room") || "").toLowerCase().trim();
+      const rooms = await reg.rooms();
+      if (!rooms[code]) return reply("No permanent room with that code. Use /sync rooms to see them.");
+      await env.ROOMS.get(env.ROOMS.idFromName(code)).closeRoom("An admin");
+      await reg.removeRoom(code);
+      return reply(`🗑️ Deleted **${rooms[code].name}**.`);
+    }
+  }
+  return reply("Unknown command.");
 }
 
 export default {
@@ -110,7 +226,7 @@ export default {
       const profile = await user.getProfile();
       await user.visit(code);
       const headers = new Headers(request.headers);
-      const admin = isAdminProfile(env, profile);
+      const admin = await isAdminAsync(env, profile);
       headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin })));
       headers.set("X-Room", code);
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(request, { headers }));
@@ -126,10 +242,10 @@ export default {
       }
       const profile = await user.getProfile();
       const guest = !profile.login && !profile.discord;
-      if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
+      if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, discordId: profile.discord ? profile.discord.id : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
       const roles = await rolesFor(env, uid, profile);
       const siteRole = roles.isAdmin ? "Admin" : roles.isMaker ? "Room maker" : "Member";
-      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env), ...(roles.isAdmin ? { discordAppId: env.DISCORD_CLIENT_ID || null, botReady: !!(env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY) } : {}) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
     }
     if (path === "/api/me/rooms") {
       const uid = await readSession(env, request);
@@ -194,11 +310,14 @@ export default {
       await login.setPassword(await hashPassword(String(body.next)));
       return json({ ok: true });
     }
+    // ---- Discord bot (slash commands) ----
+    if (path === "/api/discord/interactions" && request.method === "POST") return handleInteraction(request, env, url);
+
     // ---- permanent rooms (official + saved) ----
     if (path === "/api/rooms" && request.method === "GET") {
       const list = Object.values(await registry(env).rooms());
       const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
-      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name }));
+      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30 }));
       out.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "official" ? -1 : 1));
       return json(out);
     }
@@ -225,16 +344,28 @@ export default {
     if (path.startsWith("/api/admin/")) {
       const uid = await readSession(env, request);
       const profile = uid ? await userStub(env, uid).getProfile() : null;
-      if (!uid || !isAdminProfile(env, profile)) return json({ error: "Admins only." }, { status: 403 });
+      if (!uid || !(await isAdminAsync(env, profile))) return json({ error: "Admins only." }, { status: 403 });
       const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       if (path === "/api/admin/users") {
         const users = await registry(env).users();
         const makers = await registry(env).makers();
-        return json(Object.entries(users).map(([id, u]) => ({ id, ...u, maker: !!makers[id], admin: isAdminProfile(env, { discord: u.discord ? { username: u.discord } : null, login: u.login }) })).sort((a, b) => b.lastSeen - a.lastSeen));
+        const dr = await registry(env).discordRoles();
+        return json(Object.entries(users).map(([id, u]) => {
+          const role = u.discordId && dr[u.discordId] ? dr[u.discordId].role : null;
+          return { id, ...u, maker: !!makers[id] || role === "maker", admin: role === "admin" || isAdminProfile(env, { discord: u.discord ? { username: u.discord } : null, login: u.login }) };
+        }).sort((a, b) => b.lastSeen - a.lastSeen));
       }
       if (path === "/api/admin/maker") {
-        await registry(env).setMaker(String(body.id || ""), !!body.on);
+        const id = String(body.id || "");
+        await registry(env).setMaker(id, !!body.on);
+        // Keep the bot's list in step for Discord users.
+        const u = (await registry(env).users())[id];
+        if (u && u.discordId) await registry(env).setDiscordRole(u.discordId, body.on ? "maker" : null, u.discord, profile.name);
         return json({ ok: true });
+      }
+      if (path === "/api/admin/register-commands") {
+        const r = await registerCommands(env);
+        return json(r, { status: r.ok ? 200 : 400 });
       }
       if (path === "/api/admin/delete-room") {
         const code = String(body.code || "").toLowerCase();
@@ -404,17 +535,25 @@ export class Registry extends DurableObject {
   async rooms() { return (await this.ctx.storage.get("rooms")) || {}; }
   async addRoom(r) { const rooms = await this.rooms(); rooms[r.code] = r; await this.ctx.storage.put("rooms", rooms); }
   async removeRoom(code) { const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms); }
-  async setAccent(code, accent) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].accent = accent; await this.ctx.storage.put("rooms", rooms); } }
+  async setAccent(code, accent, glow) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].accent = accent; rooms[code].glow = glow; await this.ctx.storage.put("rooms", rooms); } }
   async renameRoom(code, name) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].name = name; await this.ctx.storage.put("rooms", rooms); } }
   async makers() { return (await this.ctx.storage.get("makers")) || {}; }
   async isMaker(uid) { return !!(await this.makers())[uid]; }
   async setMaker(uid, on) { const m = await this.makers(); if (on) m[uid] = true; else delete m[uid]; await this.ctx.storage.put("makers", m); }
   async users() { return (await this.ctx.storage.get("users")) || {}; }
+  async discordRoles() { return (await this.ctx.storage.get("droles")) || {}; }
+  async discordRole(id) { const d = await this.discordRoles(); return d[id] ? d[id].role : null; }
+  async setDiscordRole(id, role, username, by) {
+    const d = await this.discordRoles();
+    if (role) d[id] = { role, username: username || (d[id] && d[id].username) || "", by: by || "", at: Date.now() };
+    else delete d[id];
+    await this.ctx.storage.put("droles", d);
+  }
   async touchUser(uid, info) {
     const u = await this.users();
     const prev = u[uid];
     // Only write when something changed or it's been an hour, to keep writes low.
-    if (prev && prev.name === info.name && prev.discord === info.discord && Date.now() - prev.lastSeen < 3600000) return;
+    if (prev && prev.name === info.name && prev.discord === info.discord && prev.discordId === info.discordId && Date.now() - prev.lastSeen < 3600000) return;
     u[uid] = { ...info, lastSeen: Date.now() };
     await this.ctx.storage.put("users", u);
   }
@@ -454,6 +593,8 @@ export class Room extends DurableObject {
       this.code = (await this.ctx.storage.get("code")) || null;
       this.theme = (await this.ctx.storage.get("theme")) || "";
       this.accent = (await this.ctx.storage.get("accent")) || "";
+      const g = await this.ctx.storage.get("glow");
+      this.glow = typeof g === "number" ? g : 30; // neon brightness, 5-100%
     });
   }
 
@@ -496,7 +637,7 @@ export class Room extends DurableObject {
   }
   async getInfo() {
     const playing = !!this.mediaKey() && this.state.playing;
-    return { name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, playing, title: this.state.title, viewers: this.users().length };
+    return { name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, glow: this.glow, playing, title: this.state.title, viewers: this.users().length };
   }
   // Set up a permanent room (called by the Worker when a room maker creates one).
   async init({ code, type, name, theme, accent, hostId }) {
@@ -587,6 +728,7 @@ export class Room extends DurableObject {
       roomType: this.type,
       theme: this.theme,
       accent: this.accent,
+      glow: this.glow,
       serverTime: Date.now(),
     };
   }
@@ -811,10 +953,13 @@ export class Room extends DurableObject {
 
       case "set_accent": {
         if (this.type === "temp" || !this.isTop(a.id)) return;
-        if (!/^#[0-9a-f]{6}$/i.test(msg.accent || "")) return;
-        this.accent = msg.accent.toLowerCase();
-        await this.ctx.storage.put("accent", this.accent);
-        if (this.code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).setAccent(this.code, this.accent).catch(() => {});
+        if ("accent" in msg) {
+          if (msg.accent && !/^#[0-9a-f]{6}$/i.test(msg.accent)) return;
+          this.accent = (msg.accent || "").toLowerCase(); // "" = neon off
+        }
+        if ("glow" in msg) this.glow = Math.max(5, Math.min(100, Math.round(Number(msg.glow) || 30)));
+        await this.ctx.storage.put({ accent: this.accent, glow: this.glow });
+        if (this.code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).setAccent(this.code, this.accent, this.glow).catch(() => {});
         this.broadcast(this.snapshot());
         return;
       }

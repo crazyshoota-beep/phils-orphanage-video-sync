@@ -140,6 +140,15 @@
         <div class="card" id="accountCard"></div>
       </section>
       <section data-pbody="admin" hidden>
+        <h3>Discord bot</h3>
+        <div class="card bot-card">
+          <p id="botStatus"></p>
+          <div class="bot-row">
+            <a class="discord-btn" id="botInvite" target="_blank" rel="noopener">Add bot to a server</a>
+            <button class="ctl" id="botRegister">Register /sync commands</button>
+          </div>
+          <p class="note" id="botMsg"></p>
+        </div>
         <h3>Room makers</h3>
         <div class="card">
           <p>People who have signed in with Discord or a username. Room makers can create saved rooms that stay on the site.</p>
@@ -210,9 +219,10 @@
       <label id="roomNameWrap">Room name<input id="roomNameInput" maxlength="40" placeholder="Give this room a name" autocomplete="off" /></label>
       <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
       <div class="swatches" id="swatches"></div>
-      <div id="neonSettings" hidden>
-        <div class="ban-title">Neon border</div>
+      <div id="neonSettings" class="edit-room" hidden>
+        <div class="ban-title">Edit room · neon border</div>
         <div class="swatches" id="roomNeon"></div>
+        <label class="range-row">Brightness <input type="range" id="neonGlow" min="5" max="100" step="5" value="30" /> <span id="neonGlowVal">30%</span></label>
       </div>
       <div id="roomSettings">
         <div class="ban-title">Room settings</div>

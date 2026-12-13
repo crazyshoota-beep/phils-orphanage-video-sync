@@ -399,9 +399,15 @@ body[data-theme="chickenhq"] .tab.active, body[data-theme="chickenhq"] .ptabs bu
 .modal-actions .btn-solid { padding: 9px 22px; }
 .modal .err:empty { display: none; }
 .swatch.none { background: #222; color: var(--faint); font-size: 12px; display: grid; place-items: center; }
-.swatch.neon { box-shadow: 0 0 8px var(--n); }
+.swatch.neon { box-shadow: 0 0 8px var(--sw); }
 /* ---------- Neon rooms ---------- */
-.room-card.neon { border-color: var(--n); box-shadow: 0 0 6px var(--n), 0 0 22px color-mix(in srgb, var(--n) 35%, transparent), inset 0 0 12px color-mix(in srgb, var(--n) 15%, transparent); }
-body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--n), 0 0 40px color-mix(in srgb, var(--n) 40%, transparent); }
+.room-card.neon { border-color: var(--n); box-shadow: 0 0 6px var(--ng), 0 0 22px var(--ng), inset 0 0 10px var(--ng); }
+body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng), 0 0 40px var(--ng); }
 .warden-notice { margin-top: 6px; font-size: 12px; color: #e0a64a; }
 .role-line { font-weight: 500; color: var(--text) !important; }
+.edit-room { display: grid; gap: 8px; }
+.range-row { display: flex !important; align-items: center; gap: 10px; color: var(--dim); }
+.range-row input { flex: 1; accent-color: var(--accent); }
+.range-row span { width: 38px; text-align: right; color: var(--text); }
+.bot-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 4px; }
+.bot-card .note:empty { display: none; }
