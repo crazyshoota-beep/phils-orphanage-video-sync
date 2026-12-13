@@ -91,6 +91,27 @@ async function rolesFor(env, uid, profile) {
   const maker = admin || dr === "maker"; // given with /sync allow in Discord
   return { isAdmin: admin, isMaker: maker };
 }
+// Official rooms built into the site. Placeholders for now: each has its own colour; proper
+// icons/backgrounds come later. They're created once, the first time the room list is loaded.
+const OFFICIAL_ROOMS = [
+  { code: "rocket-league", name: "Rocket League", accent: "#1e90ff" },
+  { code: "youtube", name: "YouTube", accent: "#ff1e1e" },
+  { code: "twitch", name: "Twitch", accent: "#9146ff" },
+  { code: "age-of-empires", name: "Age of Empires", accent: "#e0a52b" },
+  { code: "world-of-warcraft", name: "World of Warcraft", accent: "#f8b700" },
+  { code: "anime", name: "Anime", accent: "#ff5fc8" },
+];
+async function ensureOfficialRooms(env) {
+  const reg = registry(env);
+  if (await reg.flag("official-v1")) return;
+  const rooms = await reg.rooms();
+  for (const o of OFFICIAL_ROOMS) {
+    if (rooms[o.code]) continue;
+    await env.ROOMS.get(env.ROOMS.idFromName(o.code)).init({ code: o.code, type: "official", name: o.name, theme: "", accent: o.accent, hostId: null });
+    await reg.addRoom({ code: o.code, name: o.name, type: "official", theme: "", accent: o.accent, glow: 30, createdBy: "Video Sync", createdById: null, createdAt: Date.now() });
+  }
+  await reg.setFlag("official-v1");
+}
 const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
 
 // Returns { uid, setCookie } — creates a guest account the first time someone visits.
@@ -335,6 +356,7 @@ export default {
 
     // ---- permanent rooms (official + saved) ----
     if (path === "/api/rooms" && request.method === "GET") {
+      await ensureOfficialRooms(env);
       const list = Object.values(await registry(env).rooms());
       const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
       const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30 }));
@@ -578,6 +600,8 @@ export class Registry extends DurableObject {
   async removeRoom(code) { const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms); }
   async setAccent(code, accent, glow) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].accent = accent; rooms[code].glow = glow; await this.ctx.storage.put("rooms", rooms); } }
   async renameRoom(code, name) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].name = name; await this.ctx.storage.put("rooms", rooms); } }
+  async flag(k) { return !!(await this.ctx.storage.get("flag:" + k)); }
+  async setFlag(k) { await this.ctx.storage.put("flag:" + k, true); }
   async makers() { return (await this.ctx.storage.get("makers")) || {}; }
   async isMaker(uid) { return !!(await this.makers())[uid]; }
   async setMaker(uid, on) { const m = await this.makers(); if (on) m[uid] = true; else delete m[uid]; await this.ctx.storage.put("makers", m); }
@@ -785,7 +809,7 @@ export class Room extends DurableObject {
   // The warden seat is permanent: it's only filled automatically for a brand-new room.
   async ensureHost() {
     const list = this.users();
-    if (!list.length || this.hostId) return;
+    if (!list.length || this.hostId || this.type === "official") return;
     this.hostId = list[0].id;
     this.ownerId = this.ownerId || list[0].id;
     await this.ctx.storage.put({ hostId: this.hostId, ownerId: this.ownerId });

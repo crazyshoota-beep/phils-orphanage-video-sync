@@ -196,6 +196,7 @@ function renderChannels() {
     a.className = "room-card " + r.type;
     if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
     if (r.accent) { a.classList.add("neon"); setNeon(a, r.accent, r.glow || 30); }
+    if (r.accent && r.type === "official") tag.style.color = r.accent;
     const top = document.createElement("div"); top.className = "rc-top";
     const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
     const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
@@ -539,6 +540,11 @@ function startRoom(code, name, color) {
         document.body.classList.toggle("room-neon", !!m.accent);
         roomAccent = m.accent || "";
         roomGlow = m.glow || 30;
+        // Official rooms tint the buttons with their own colour.
+        if (roomType === "official" && m.accent) {
+          document.documentElement.style.setProperty("--accent", m.accent);
+          document.documentElement.style.setProperty("--accent-hi", m.accent);
+        }
         // (Official room themes will be added here later; website themes never apply to rooms.)
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
