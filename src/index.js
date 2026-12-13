@@ -264,7 +264,7 @@ export default {
       if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, discordId: profile.discord ? profile.discord.id : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
       const roles = await rolesFor(env, uid, profile);
       const siteRole = isAdminProfile(env, profile) ? "Creator" : roles.isAdmin ? "Admin" : roles.isMaker ? "Room maker" : "Member";
-      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env), ...(roles.isAdmin ? { isCreator: isAdminProfile(env, profile), discordAppId: env.DISCORD_CLIENT_ID || null, botReady: !!(env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY) } : {}) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env), ...(roles.isAdmin ? { isCreator: isAdminProfile(env, profile) } : {}), ...(isAdminProfile(env, profile) ? { discordAppId: env.DISCORD_CLIENT_ID || null, botReady: !!(env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY) } : {}) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
     }
     if (path === "/api/me/rooms") {
       const uid = await readSession(env, request);
@@ -397,6 +397,7 @@ export default {
         return json({ ok: true });
       }
       if (path === "/api/admin/register-commands") {
+        if (!isAdminProfile(env, profile)) return json({ error: "Only the creators can manage the bot." }, { status: 403 });
         const r = await registerCommands(env);
         return json(r, { status: r.ok ? 200 : 400 });
       }

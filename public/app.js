@@ -377,7 +377,8 @@ function renderAccountCard() {
 
 async function loadAdmin() {
   const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  // Discord bot box
+  // Discord bot box: only the two creators see it
+  $("#botSection").hidden = !me.isCreator;
   $("#botStatus").textContent = me.botReady ? "The bot is set up. Add it to your servers, then register the commands once." : "The bot isn't connected yet: add DISCORD_PUBLIC_KEY and DISCORD_BOT_TOKEN in Cloudflare.";
   $("#botInvite").hidden = !me.discordAppId;
   if (me.discordAppId) $("#botInvite").href = `https://discord.com/oauth2/authorize?client_id=${me.discordAppId}&scope=bot+applications.commands&permissions=2048`;
