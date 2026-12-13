@@ -88,6 +88,54 @@ async function signOut() {
 }
 $("#menuSignOut").addEventListener("click", signOut);
 
+// ---------- Create room box (home page and My Rooms) ----------
+const NEON = ["#ff3b3b", "#ff8a00", "#ffd600", "#39ff14", "#00e5ff", "#2f7bff", "#a259ff", "#ff2bd6", "#ffffff"];
+let crType = "temp", crAccent = "";
+function openCreate(type = "temp") {
+  $("#createModal").hidden = false;
+  $("#crErr").textContent = "";
+  $("#crName").value = "";
+  const maker = me && me.isMaker;
+  $("#crPerm").hidden = !maker;
+  $("#crOfficialBtn").hidden = !(me && me.isAdmin);
+  setCrType(maker ? type : "temp");
+  setTimeout(() => $("#crName").focus(), 50);
+}
+function setCrType(t) {
+  crType = t;
+  document.querySelectorAll("#crType button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  $("#crThemeRow").hidden = t !== "official";
+  $("#crAccentRow").hidden = t === "temp";
+}
+(function setupCreate() {
+  document.querySelectorAll("#crType button").forEach((b) => (b.onclick = () => setCrType(b.dataset.t)));
+  for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label; $("#crTheme").append(o); }
+  const box = $("#crAccents");
+  const none = document.createElement("button"); none.type = "button"; none.className = "swatch none on"; none.title = "None"; none.textContent = "∅";
+  none.onclick = () => { crAccent = ""; box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === none)); };
+  box.append(none);
+  for (const c of NEON) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon"; b.style.background = c; b.style.setProperty("--n", c); b.title = c;
+    b.onclick = () => { crAccent = c; box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === b)); };
+    box.append(b);
+  }
+  $("#crCancel").onclick = () => ($("#createModal").hidden = true);
+  $("#createModal").addEventListener("click", (e) => { if (e.target.id === "createModal") $("#createModal").hidden = true; });
+  $("#createForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#crName").value.replace(/\s+/g, " ").trim();
+    if (crType === "temp") {
+      location.href = `/r/${makeCode()}` + (name ? `?name=${encodeURIComponent(name)}` : "");
+      return;
+    }
+    if (!name) { $("#crErr").textContent = "Permanent rooms need a name."; return; }
+    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, official: crType === "official", theme: $("#crTheme").value, accent: crAccent }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $("#crErr").textContent = j.error || "Couldn't create the room."; return; }
+    location.href = `/r/${j.code}`;
+  });
+})();
+
 // ---------- routing ----------
 const roomMatch = location.pathname.match(/^\/r\/([a-z0-9-]{3,32})\/?$/i);
 if (roomMatch) initRoom(roomMatch[1].toLowerCase());
@@ -109,7 +157,7 @@ function makeName() {
 
 function initLanding() {
   $("#landing").hidden = false;
-  $("#createRoom").addEventListener("click", () => { location.href = `/r/${makeCode()}`; });
+  $("#createRoom").addEventListener("click", async () => { await meReady; openCreate("temp"); });
   $("#joinForm").addEventListener("submit", (e) => {
     e.preventDefault();
     let code = $("#joinCode").value.trim();
@@ -144,6 +192,7 @@ function renderChannels() {
     a.href = `/r/${r.code}`;
     a.className = "room-card " + r.type;
     if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
+    if (r.accent) { a.classList.add("neon"); a.style.setProperty("--n", r.accent); }
     const top = document.createElement("div"); top.className = "rc-top";
     const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
     const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
@@ -230,18 +279,7 @@ async function initProfile() {
   // Room makers and admins can add saved/official rooms from My Rooms.
   if (me.isMaker) {
     $("#addRoomBar").hidden = false;
-    $("#officialWrap").hidden = !me.isAdmin;
-    for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label + " theme"; $("#newRoomTheme").append(o); }
-    $("#newRoomOfficial").addEventListener("change", (e) => ($("#newRoomTheme").hidden = !e.target.checked));
-    $("#newRoomBtn").onclick = () => { $("#newRoomForm").hidden = !$("#newRoomForm").hidden; $("#newRoomName").focus(); };
-    $("#newRoomForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      $("#newRoomErr").textContent = "";
-      const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("#newRoomName").value, official: $("#newRoomOfficial").checked, theme: $("#newRoomTheme").value }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { $("#newRoomErr").textContent = j.error || "Couldn't create the room."; return; }
-      location.href = `/r/${j.code}`;
-    });
+    $("#newRoomBtn").onclick = () => openCreate(me.isAdmin ? "official" : "saved");
   }
   const picker = $("#themePicker");
   for (const [key, t] of Object.entries(THEMES)) {
@@ -296,6 +334,7 @@ function renderAccountCard() {
     return box;
   }
 
+  p(`Site role: ${me.siteRole || "Member"}`, "role-line");
   if (me.guest) {
     p("You're a guest right now. This browser remembers you with a cookie, but if you clear your cookies or switch to another phone or PC, you'll come back as a new orphan.");
     p("Pick a username and password to keep your account on Cloudflare. You'll be able to sign in from any device, and your name, colour and rooms come with you.", "note");
@@ -409,7 +448,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -468,6 +507,7 @@ function startRoom(code, name, color) {
       }
       case "welcome":
         myId = m.you;
+        pendingName = new URLSearchParams(location.search).get("name");
         $("#chatLog").innerHTML = "";
         (m.chat || []).forEach(addChat);
         break;
@@ -475,6 +515,8 @@ function startRoom(code, name, color) {
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
         roomType = m.roomType || "temp";
+        document.body.style.setProperty("--n", m.accent || "transparent");
+        document.body.classList.toggle("room-neon", !!m.accent);
         if (roomType === "official" && (m.theme || null) !== roomThemeKey) { roomThemeKey = m.theme || null; applyTheme(); }
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
@@ -957,7 +999,35 @@ function startRoom(code, name, color) {
     if (staffHere <= 1) { e.preventDefault(); e.returnValue = ""; }
   });
 
+  // Last warden/mod in an everyday room: explain what leaving does, and confirm in-page.
+  const lastStaff = () => roomType === "temp" && isStaff() && users.filter((u) => u.role === "warden" || u.role === "mod" || u.role === "admin").length <= 1;
+  function leaveMessage() {
+    return users.length > 1
+      ? "You're the last warden or mod here. If you leave, everyone else gets 5 minutes. Then the room closes and is wiped, unless you or a mod comes back. Make someone a mod first if you want it to keep going."
+      : "You're the only one here. If you leave, this room closes and is wiped after 5 minutes.";
+  }
+  function askLeave(go) {
+    if (!lastStaff() || stopped) return go();
+    $("#leaveText").textContent = leaveMessage();
+    $("#leaveModal").hidden = false;
+    $("#leaveGo").onclick = () => { leaveWarning = false; go(); };
+  }
+  $("#leaveCancel").onclick = () => ($("#leaveModal").hidden = true);
+  $("#btnLeave").onclick = () => askLeave(() => (location.href = "/"));
+  // Catch in-site links (logo, menu) so the warning shows before leaving.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[href]");
+    if (!a || a.target === "_blank" || !a.href.startsWith(location.origin)) return;
+    if (!lastStaff() || stopped || !leaveWarning) return;
+    e.preventDefault();
+    askLeave(() => (location.href = a.href));
+  }, true);
+
   function renderRoomName() {
+    const wn = $("#wardenNotice");
+    wn.hidden = !lastStaff();
+    if (!wn.hidden) wn.textContent = isTop() ? "You're the warden. This room closes 5 minutes after you and all mods leave." : "You're the last mod here. This room closes 5 minutes after you leave.";
+    if (pendingName && isTop() && !roomName) { send({ type: "rename_room", name: pendingName }); pendingName = null; history.replaceState(null, "", location.pathname); }
     const note = $("#roomTypeNote");
     note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Saved room";
     note.className = "room-type " + roomType;

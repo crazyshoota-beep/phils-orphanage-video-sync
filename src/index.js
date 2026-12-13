@@ -128,7 +128,8 @@ export default {
       const guest = !profile.login && !profile.discord;
       if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
       const roles = await rolesFor(env, uid, profile);
-      return json({ id: uid, ...profile, guest, ...roles, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+      const siteRole = roles.isAdmin ? "Admin" : roles.isMaker ? "Room maker" : "Member";
+      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
     }
     if (path === "/api/me/rooms") {
       const uid = await readSession(env, request);
@@ -212,9 +213,10 @@ export default {
       if (!name) return json({ error: "Give the room a name." }, { status: 400 });
       const type = body.official && roles.isAdmin ? "official" : "saved";
       const theme = type === "official" ? String(body.theme || "").slice(0, 40) : "";
+      const accent = /^#[0-9a-f]{6}$/i.test(body.accent || "") ? body.accent.toLowerCase() : "";
       const code = `${slugify(name)}-${Math.random().toString(36).slice(2, 6)}`;
-      await env.ROOMS.get(env.ROOMS.idFromName(code)).init({ code, type, name, theme, hostId: uid, hostName: profile.name });
-      await registry(env).addRoom({ code, name, type, theme, createdBy: profile.name, createdById: uid, createdAt: Date.now() });
+      await env.ROOMS.get(env.ROOMS.idFromName(code)).init({ code, type, name, theme, accent, hostId: uid, hostName: profile.name });
+      await registry(env).addRoom({ code, name, type, theme, accent, createdBy: profile.name, createdById: uid, createdAt: Date.now() });
       return json({ ok: true, code });
     }
 
@@ -449,6 +451,7 @@ export class Room extends DurableObject {
       this.type = (await this.ctx.storage.get("type")) || "temp"; // temp | saved | official
       this.code = (await this.ctx.storage.get("code")) || null;
       this.theme = (await this.ctx.storage.get("theme")) || "";
+      this.accent = (await this.ctx.storage.get("accent")) || "";
     });
   }
 
@@ -491,12 +494,12 @@ export class Room extends DurableObject {
   }
   async getInfo() {
     const playing = !!this.mediaKey() && this.state.playing;
-    return { name: this.roomName, type: this.type, theme: this.theme, playing, title: this.state.title, viewers: this.users().length };
+    return { name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, playing, title: this.state.title, viewers: this.users().length };
   }
   // Set up a permanent room (called by the Worker when a room maker creates one).
-  async init({ code, type, name, theme, hostId }) {
-    this.code = code; this.type = type; this.roomName = name; this.theme = theme || ""; this.hostId = hostId; this.ownerId = hostId;
-    await this.ctx.storage.put({ code, type, roomName: name, theme: this.theme, hostId, ownerId: hostId });
+  async init({ code, type, name, theme, accent, hostId }) {
+    this.code = code; this.type = type; this.roomName = name; this.theme = theme || ""; this.accent = accent || ""; this.hostId = hostId; this.ownerId = hostId;
+    await this.ctx.storage.put({ code, type, roomName: name, theme: this.theme, accent: this.accent, hostId, ownerId: hostId });
   }
   // Admin delete, or the warden pressing Close room.
   async closeRoom(byName, reason = "closed") {
@@ -509,7 +512,7 @@ export class Room extends DurableObject {
     // Start fresh: if anyone opens this link again it's a brand-new everyday room.
     this.state = { kind: "youtube", videoId: null, url: null, ref: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
     this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = "";
-    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.code = null;
+    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.accent = ""; this.code = null;
     if (wasPermanent && code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).removeRoom(code).catch(() => {});
   }
   // Everyday rooms: stay open while the warden or any mod is here; 5 minutes after the last one leaves, they close.
@@ -581,6 +584,7 @@ export class Room extends DurableObject {
       roomName: this.roomName,
       roomType: this.type,
       theme: this.theme,
+      accent: this.accent,
       serverTime: Date.now(),
     };
   }
