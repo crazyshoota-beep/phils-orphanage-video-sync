@@ -1,0 +1,694 @@
+// Phils Orphanage Video Sync — Cloudflare Worker + Durable Object
+// One Durable Object ("Room") per room code. It holds the playback state,
+// the queue, chat history and who the host is, and relays updates over WebSockets.
+
+import { DurableObject } from "cloudflare:workers";
+
+const ROOM_RE = /^[a-z0-9-]{3,32}$/;
+const CHAT_HISTORY = 60;
+const MAX_QUEUE = 100;
+
+// ---------- accounts: signed session cookie ----------
+const COOKIE = "pov_session";
+const COLORS = ["#c9b37e", "#c96a37", "#7fa35c", "#8fa8b8", "#b58bb0", "#d4d0be", "#c94d4d", "#6fb3a2"];
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+function makeName() {
+  const a = ["Grubby", "Sooty", "Ragged", "Hungry", "Sneaky", "Dusty", "Scrappy", "Pale", "Quiet", "Lanky", "Muddy", "Shifty"];
+  const b = ["Orphan", "Urchin", "Chimneysweep", "Ghost", "Waif", "Rascal", "Mouse", "Pickpocket", "Stray", "Ragamuffin"];
+  return pick(a) + pick(b);
+}
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+let hmacKey = null;
+async function getKey(env) {
+  if (hmacKey) return hmacKey;
+  // Use SESSION_SECRET if you set one; otherwise a random secret is created once and kept in a Durable Object.
+  const secret = env.SESSION_SECRET || (await env.USERS.get(env.USERS.idFromName("__secret__")).getSecret());
+  hmacKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  return hmacKey;
+}
+async function sign(env, uid) {
+  const sig = await crypto.subtle.sign("HMAC", await getKey(env), new TextEncoder().encode(uid));
+  return `${uid}.${b64url(sig)}`;
+}
+async function readSession(env, request) {
+  const raw = (request.headers.get("Cookie") || "").split(/;\s*/).find((c) => c.startsWith(COOKIE + "="));
+  if (!raw) return null;
+  const val = decodeURIComponent(raw.slice(COOKIE.length + 1));
+  const i = val.lastIndexOf(".");
+  if (i < 1) return null;
+  const uid = val.slice(0, i);
+  return (await sign(env, uid)) === val ? uid : null;
+}
+async function sessionCookie(env, url, uid) {
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  return `${COOKIE}=${encodeURIComponent(await sign(env, uid))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`;
+}
+const userStub = (env, uid) => env.USERS.get(env.USERS.idFromName(uid));
+const json = (data, init = {}) => new Response(JSON.stringify(data), { ...init, headers: { "Content-Type": "application/json", ...(init.headers || {}) } });
+const discordEnabled = (env) => !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
+
+// ---------- username + password ----------
+const USERNAME_RE = /^[a-z0-9_.-]{3,20}$/;
+const PBKDF2_ITER = 100000; // the most Workers allows
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+async function hashPassword(password, saltHex) {
+  const salt = saltHex ? Uint8Array.from(saltHex.match(/../g).map((h) => parseInt(h, 16))) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITER }, key, 256);
+  return { hash: hex(bits), salt: hex(salt) };
+}
+function sameHex(a, b) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  return x.length === y.length && crypto.subtle.timingSafeEqual(x, y);
+}
+const loginStub = (env, username) => env.USERS.get(env.USERS.idFromName("login:" + username));
+
+// Returns { uid, setCookie } — creates a guest account the first time someone visits.
+async function ensureUser(env, request, url) {
+  let uid = await readSession(env, request);
+  if (uid) return { uid, setCookie: null };
+  uid = "g_" + crypto.randomUUID();
+  await userStub(env, uid).init({ name: makeName(), color: pick(COLORS) });
+  return { uid, setCookie: await sessionCookie(env, url, uid) };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    // ---- WebSocket: /api/room/<code>/ws ----
+    const m = path.match(/^\/api\/room\/([^/]+)\/ws$/);
+    if (m) {
+      const code = decodeURIComponent(m[1]).toLowerCase();
+      if (!ROOM_RE.test(code)) return new Response("Bad room code", { status: 400 });
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+      const uid = await readSession(env, request);
+      if (!uid) return new Response("Not signed in", { status: 401 });
+      const user = userStub(env, uid);
+      const profile = await user.getProfile();
+      await user.visit(code);
+      const headers = new Headers(request.headers);
+      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null })));
+      return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(request, { headers }));
+    }
+
+    // ---- account API ----
+    if (path === "/api/me") {
+      const { uid, setCookie } = await ensureUser(env, request, url);
+      const user = userStub(env, uid);
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        await user.setProfile(body);
+      }
+      const profile = await user.getProfile();
+      return json({ id: uid, ...profile, guest: !profile.login && !profile.discord, discordEnabled: discordEnabled(env) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+    }
+    if (path === "/api/me/rooms") {
+      const uid = await readSession(env, request);
+      if (!uid) return json([]);
+      const user = userStub(env, uid);
+      if (request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        if (body.forget) await user.forget(String(body.forget));
+      }
+      return json(await user.listRooms());
+    }
+    if (path === "/api/register" && request.method === "POST") {
+      const uid = await readSession(env, request);
+      if (!uid) return json({ error: "Refresh the page and try again." }, { status: 401 });
+      const body = await request.json().catch(() => ({}));
+      const username = String(body.username || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      if (!USERNAME_RE.test(username)) return json({ error: "Usernames are 3–20 characters: letters, numbers, dots, dashes or underscores." }, { status: 400 });
+      if (password.length < 8) return json({ error: "Use a password of at least 8 characters." }, { status: 400 });
+      const user = userStub(env, uid);
+      const profile = await user.getProfile();
+      if (profile.login) return json({ error: "This account already has a username." }, { status: 400 });
+      const { hash, salt } = await hashPassword(password);
+      const ok = await loginStub(env, username).claimLogin({ uid, hash, salt });
+      if (!ok) return json({ error: "That username is taken." }, { status: 409 });
+      await user.setLogin(username, body.displayName !== false);
+      return json({ ok: true });
+    }
+    if (path === "/api/login" && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const username = String(body.username || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const fail = json({ error: "Wrong username or password." }, { status: 401 });
+      if (!USERNAME_RE.test(username) || !password) return fail;
+      const login = loginStub(env, username);
+      const rec = await login.getLogin();
+      if (!rec) { await hashPassword(password); return fail; } // same timing as a real check
+      const { hash } = await hashPassword(password, rec.salt);
+      if (!sameHex(hash, rec.hash)) return fail;
+      // Bring rooms from the guest account on this device into the real account.
+      const guestUid = await readSession(env, request);
+      if (guestUid && guestUid !== rec.uid && guestUid.startsWith("g_")) {
+        const carry = await userStub(env, guestUid).exportData();
+        await userStub(env, rec.uid).mergeRooms(carry.rooms);
+      }
+      return json({ ok: true }, { headers: { "Set-Cookie": await sessionCookie(env, url, rec.uid) } });
+    }
+    if (path === "/api/password" && request.method === "POST") {
+      const uid = await readSession(env, request);
+      if (!uid) return json({ error: "Not signed in." }, { status: 401 });
+      const profile = await userStub(env, uid).getProfile();
+      if (!profile.login) return json({ error: "This account has no password yet." }, { status: 400 });
+      const body = await request.json().catch(() => ({}));
+      const login = loginStub(env, profile.login);
+      const rec = await login.getLogin();
+      const { hash } = await hashPassword(String(body.current || ""), rec.salt);
+      if (!sameHex(hash, rec.hash)) { return json({ error: "Your current password is wrong." }, { status: 401 }); }
+      if (String(body.next || "").length < 8) return json({ error: "Use a new password of at least 8 characters." }, { status: 400 });
+      await login.setPassword(await hashPassword(String(body.next)));
+      return json({ ok: true });
+    }
+    if (path === "/api/logout" && request.method === "POST") {
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return json({ ok: true }, { headers: { "Set-Cookie": `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}` } });
+    }
+
+    // ---- Sign in with Discord ----
+    if (path === "/api/auth/discord") {
+      if (!discordEnabled(env)) return new Response("Discord sign-in isn't set up yet.", { status: 404 });
+      const state = crypto.randomUUID();
+      const redirect = `${url.origin}/api/auth/discord/callback`;
+      const to = `https://discord.com/oauth2/authorize?response_type=code&client_id=${env.DISCORD_CLIENT_ID}&scope=identify&prompt=none&state=${state}&redirect_uri=${encodeURIComponent(redirect)}`;
+      const secure = url.protocol === "https:" ? "; Secure" : "";
+      return new Response(null, { status: 302, headers: { Location: to, "Set-Cookie": `pov_oauth=${state}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=600${secure}` } });
+    }
+    if (path === "/api/auth/discord/callback") {
+      if (!discordEnabled(env)) return new Response("Discord sign-in isn't set up yet.", { status: 404 });
+      const state = url.searchParams.get("state");
+      const cookieState = ((request.headers.get("Cookie") || "").match(/pov_oauth=([^;]+)/) || [])[1];
+      const codeParam = url.searchParams.get("code");
+      if (!codeParam || !state || state !== cookieState) return Response.redirect(`${url.origin}/me?tab=account&error=discord`, 302);
+      const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: env.DISCORD_CLIENT_ID,
+          client_secret: env.DISCORD_CLIENT_SECRET,
+          grant_type: "authorization_code",
+          code: codeParam,
+          redirect_uri: `${url.origin}/api/auth/discord/callback`,
+        }),
+      });
+      if (!tokenRes.ok) return Response.redirect(`${url.origin}/me?tab=account&error=discord`, 302);
+      const { access_token } = await tokenRes.json();
+      const meRes = await fetch("https://discord.com/api/users/@me", { headers: { Authorization: `Bearer ${access_token}` } });
+      if (!meRes.ok) return Response.redirect(`${url.origin}/me?tab=account&error=discord`, 302);
+      const d = await meRes.json();
+      const uid = "d_" + d.id;
+      const avatar = d.avatar ? `https://cdn.discordapp.com/avatars/${d.id}/${d.avatar}.png?size=128` : null;
+      const discordName = (d.global_name || d.username || "Orphan").slice(0, 24);
+      // Bring the guest's name, colour and rooms across the first time they sign in.
+      const guestUid = await readSession(env, request);
+      let carry = null;
+      if (guestUid && guestUid !== uid && guestUid.startsWith("g_")) carry = await userStub(env, guestUid).exportData();
+      await userStub(env, uid).linkDiscord({ id: d.id, username: d.username, avatar, name: discordName }, carry);
+      const headers = new Headers({ Location: `${url.origin}/me?tab=account` });
+      headers.append("Set-Cookie", await sessionCookie(env, url, uid));
+      headers.append("Set-Cookie", "pov_oauth=; Path=/api/auth; Max-Age=0");
+      return new Response(null, { status: 302, headers });
+    }
+
+    if (path.startsWith("/api/")) return new Response("Not found", { status: 404 });
+    return env.ASSETS.fetch(request);
+  },
+};
+
+// ---------- one Durable Object per account ----------
+export class User extends DurableObject {
+  async getSecret() {
+    let s = await this.ctx.storage.get("secret");
+    if (!s) {
+      s = b64url(crypto.getRandomValues(new Uint8Array(32)));
+      await this.ctx.storage.put("secret", s);
+    }
+    return s;
+  }
+  async init(profile) {
+    if (!(await this.ctx.storage.get("profile"))) await this.ctx.storage.put("profile", profile);
+  }
+  async getProfile() {
+    let p = await this.ctx.storage.get("profile");
+    if (!p) { p = { name: makeName(), color: pick(COLORS) }; await this.ctx.storage.put("profile", p); }
+    return p;
+  }
+  async setProfile(patch) {
+    const p = await this.getProfile();
+    if (typeof patch.name === "string" && patch.name.trim()) p.name = patch.name.trim().slice(0, 24);
+    if (typeof patch.color === "string" && /^#[0-9a-f]{6}$/i.test(patch.color)) p.color = patch.color.toLowerCase();
+    await this.ctx.storage.put("profile", p);
+    return p;
+  }
+  async visit(code) {
+    const rooms = (await this.ctx.storage.get("rooms")) || {};
+    rooms[code] = { code, lastVisited: Date.now(), firstVisited: rooms[code]?.firstVisited || Date.now() };
+    const list = Object.values(rooms).sort((a, b) => b.lastVisited - a.lastVisited).slice(0, 50);
+    await this.ctx.storage.put("rooms", Object.fromEntries(list.map((r) => [r.code, r])));
+  }
+  async forget(code) {
+    const rooms = (await this.ctx.storage.get("rooms")) || {};
+    delete rooms[code];
+    await this.ctx.storage.put("rooms", rooms);
+  }
+  async listRooms() {
+    const rooms = (await this.ctx.storage.get("rooms")) || {};
+    return Object.values(rooms).sort((a, b) => b.lastVisited - a.lastVisited);
+  }
+  // ---- login records live in their own object, keyed "login:<username>" ----
+  async claimLogin(rec) {
+    if (await this.ctx.storage.get("login")) return false;
+    await this.ctx.storage.put("login", rec);
+    return true;
+  }
+  async getLogin() { return (await this.ctx.storage.get("login")) || null; }
+  async setPassword({ hash, salt }) {
+    const rec = await this.ctx.storage.get("login");
+    await this.ctx.storage.put("login", { ...rec, hash, salt });
+  }
+  async setLogin(username, useAsName) {
+    const p = await this.getProfile();
+    p.login = username;
+    if (useAsName) p.name = username;
+    await this.ctx.storage.put("profile", p);
+  }
+  async mergeRooms(incoming) {
+    const rooms = (await this.ctx.storage.get("rooms")) || {};
+    for (const [k, v] of Object.entries(incoming || {})) if (!rooms[k] || rooms[k].lastVisited < v.lastVisited) rooms[k] = v;
+    await this.ctx.storage.put("rooms", rooms);
+  }
+  async exportData() {
+    return { profile: await this.ctx.storage.get("profile"), rooms: (await this.ctx.storage.get("rooms")) || {} };
+  }
+  async linkDiscord(discord, carry) {
+    let p = await this.ctx.storage.get("profile");
+    if (!p) p = { name: discord.name, color: carry?.profile?.color || pick(COLORS) };
+    p.discord = { id: discord.id, username: discord.username };
+    p.avatar = discord.avatar;
+    await this.ctx.storage.put("profile", p);
+    if (carry?.rooms) {
+      const rooms = (await this.ctx.storage.get("rooms")) || {};
+      for (const [k, v] of Object.entries(carry.rooms)) if (!rooms[k] || rooms[k].lastVisited < v.lastVisited) rooms[k] = v;
+      await this.ctx.storage.put("rooms", rooms);
+    }
+  }
+}
+
+export class Room extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.blockConcurrencyWhile(async () => {
+      this.state = (await this.ctx.storage.get("state")) || {
+        videoId: null,
+        title: null,
+        playing: false,
+        position: 0,
+        updatedAt: Date.now(),
+        rate: 1,
+      };
+      this.queue = (await this.ctx.storage.get("queue")) || [];
+      this.chat = (await this.ctx.storage.get("chat")) || [];
+      this.hostId = (await this.ctx.storage.get("hostId")) || null;
+      this.settings = (await this.ctx.storage.get("settings")) || { hostOnly: false };
+      this.ownerId = (await this.ctx.storage.get("ownerId")) || null; // whoever opened the room first
+      this.mods = (await this.ctx.storage.get("mods")) || [];
+      this.bans = (await this.ctx.storage.get("bans")) || {};
+    });
+  }
+
+  async fetch(request) {
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    this.ctx.acceptWebSocket(server);
+    let who = {};
+    try { who = JSON.parse(decodeURIComponent(request.headers.get("X-User") || "")); } catch {}
+    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, joinedAt: Date.now() });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ---------- helpers ----------
+  send(ws, msg) {
+    try { ws.send(JSON.stringify(msg)); } catch {}
+  }
+  broadcast(msg, except) {
+    const data = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
+      const a = ws.deserializeAttachment();
+      if (!a || !a.id) continue; // not joined yet
+      try { ws.send(data); } catch {}
+    }
+  }
+  users() {
+    const seen = new Map();
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a && a.id && !a.kicked && !seen.has(a.id)) seen.set(a.id, { id: a.id, name: a.name, color: a.color, avatar: a.avatar, joinedAt: a.joinedAt, role: this.roleOf(a.id) });
+    }
+    return [...seen.values()].sort((x, y) => x.joinedAt - y.joinedAt);
+  }
+  roleOf(id) {
+    if (id === this.hostId) return "warden";
+    if (id === this.ownerId) return "owner";
+    if (this.mods.includes(id)) return "mod";
+    return null;
+  }
+  isStaff(id) {
+    return id === this.hostId || id === this.ownerId || this.mods.includes(id);
+  }
+  // Everyone gets the user list; staff also get the ban list.
+  pushUsers() {
+    const users = this.users();
+    const bans = Object.entries(this.bans).map(([id, b]) => ({ id, ...b }));
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || !a.id || a.kicked) continue;
+      this.send(ws, { type: "users", users, hostId: this.hostId, ownerId: this.ownerId, ...(this.isStaff(a.id) ? { bans } : {}) });
+    }
+  }
+  // Remove someone's connections (all their tabs).
+  boot(id, notice) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (!a || a.id !== id) continue;
+      ws.serializeAttachment({ ...a, kicked: true });
+      this.send(ws, notice);
+      try { ws.close(4000, notice.type); } catch {}
+    }
+  }
+  snapshot() {
+    return {
+      type: "state",
+      state: this.state,
+      queue: this.queue,
+      hostId: this.hostId,
+      settings: this.settings,
+      serverTime: Date.now(),
+    };
+  }
+  currentPosition() {
+    const s = this.state;
+    return s.playing ? s.position + ((Date.now() - s.updatedAt) / 1000) * s.rate : s.position;
+  }
+  async save(...keys) {
+    const obj = {};
+    for (const k of keys) obj[k] = k === "hostId" ? this.hostId : this[k];
+    await this.ctx.storage.put(obj);
+  }
+  async ensureHost(excludeId) {
+    const list = this.users().filter((u) => u.id !== excludeId);
+    if (!list.length) return;
+    if (!this.ownerId) {
+      this.ownerId = list[0].id;
+      await this.ctx.storage.put("ownerId", this.ownerId);
+    }
+    const owner = list.find((u) => u.id === this.ownerId);
+    if (owner && this.hostId !== owner.id && !list.some((u) => u.id === this.hostId)) {
+      this.hostId = owner.id;
+      await this.save("hostId");
+      this.system(`${owner.name} is the warden (host).`);
+      return;
+    }
+    if (!this.hostId || !list.some((u) => u.id === this.hostId)) {
+      const next = owner || list.find((u) => this.mods.includes(u.id)) || list[0];
+      this.hostId = next.id;
+      await this.save("hostId");
+      this.system(`${next.name} is now the warden (host).`);
+    }
+  }
+  system(text) {
+    const msg = { type: "chat", system: true, text, t: Date.now() };
+    this.chat.push(msg);
+    if (this.chat.length > CHAT_HISTORY) this.chat.splice(0, this.chat.length - CHAT_HISTORY);
+    this.ctx.storage.put("chat", this.chat);
+    this.broadcast(msg);
+  }
+  canControl(a) {
+    return !this.settings.hostOnly || this.isStaff(a.id);
+  }
+  async setVideo(item) {
+    this.state = {
+      videoId: item.videoId,
+      title: item.title || null,
+      playing: true,
+      position: 0,
+      updatedAt: Date.now(),
+      rate: 1,
+    };
+    await this.save("state");
+  }
+  async lookupTitle(videoId) {
+    try {
+      const r = await fetch(
+        `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}`
+      );
+      if (!r.ok) return null;
+      const j = await r.json();
+      return typeof j.title === "string" ? j.title.slice(0, 200) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------- WebSocket events (hibernation API) ----------
+  async webSocketMessage(ws, raw) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg.type !== "string") return;
+    const a = ws.deserializeAttachment() || {};
+
+    if (msg.type === "ping") {
+      return this.send(ws, { type: "pong", t: msg.t, serverTime: Date.now() });
+    }
+
+    if (msg.type === "hello") {
+      if (!a.uid) return;
+      if (this.bans[a.uid]) {
+        ws.serializeAttachment({ ...a, kicked: true });
+        this.send(ws, { type: "banned" });
+        try { ws.close(4001, "banned"); } catch {}
+        return;
+      }
+      const id = a.uid, name = a.name || "Orphan", color = a.color || "#c9b37e";
+      const wasPresent = this.users().some((u) => u.id === id);
+      ws.serializeAttachment({ ...a, id });
+      this.send(ws, { type: "welcome", you: id, chat: this.chat });
+      if (!wasPresent) this.system(`${name} wandered in.`);
+      await this.ensureHost();
+      this.send(ws, this.snapshot());
+      this.pushUsers();
+      return;
+    }
+
+    if (!a.id) return; // must say hello first
+
+    switch (msg.type) {
+      case "chat": {
+        const text = String(msg.text || "").trim().slice(0, 500);
+        if (!text) return;
+        const out = { type: "chat", from: a.name, color: a.color, id: a.id, text, t: Date.now() };
+        this.chat.push(out);
+        if (this.chat.length > CHAT_HISTORY) this.chat.splice(0, this.chat.length - CHAT_HISTORY);
+        await this.save("chat");
+        this.broadcast(out);
+        return;
+      }
+
+      case "play":
+      case "pause":
+      case "seek": {
+        if (!this.canControl(a)) return this.send(ws, this.snapshot());
+        if (!this.state.videoId) return;
+        const pos = Number.isFinite(msg.position) ? Math.max(0, msg.position) : this.currentPosition();
+        if (msg.type === "play") this.state.playing = true;
+        if (msg.type === "pause") this.state.playing = false;
+        this.state.position = pos;
+        this.state.updatedAt = Date.now();
+        await this.save("state");
+        this.broadcast({ ...this.snapshot(), by: a.name, action: msg.type });
+        return;
+      }
+
+      case "load": // play now
+      case "queue_add": {
+        if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden can change videos." });
+        const videoId = String(msg.videoId || "");
+        if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return this.send(ws, { type: "error", text: "That isn't a YouTube video." });
+        const title = (await this.lookupTitle(videoId)) || videoId;
+        const item = { videoId, title, addedBy: a.name };
+        if (msg.type === "load" || !this.state.videoId) {
+          await this.setVideo(item);
+          this.system(`${a.name} put on “${title}”.`);
+        } else {
+          if (this.queue.length >= MAX_QUEUE) return this.send(ws, { type: "error", text: "The queue is full." });
+          this.queue.push(item);
+          await this.save("queue");
+          this.system(`${a.name} queued “${title}”.`);
+        }
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "queue_remove": {
+        if (!this.canControl(a)) return;
+        const i = msg.index | 0;
+        if (i < 0 || i >= this.queue.length) return;
+        this.queue.splice(i, 1);
+        await this.save("queue");
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "queue_play": {
+        if (!this.canControl(a)) return;
+        const i = msg.index | 0;
+        if (i < 0 || i >= this.queue.length) return;
+        const [item] = this.queue.splice(i, 1);
+        await this.setVideo(item);
+        await this.save("queue");
+        this.system(`${a.name} skipped to “${item.title}”.`);
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "next":
+      case "ended": {
+        // "ended" comes from every client when a video finishes; only act once per video.
+        if (msg.type === "next" && !this.canControl(a)) return;
+        if (msg.type === "ended" && msg.videoId !== this.state.videoId) return;
+        if (msg.type === "ended" && !this.state.playing) return;
+        const item = this.queue.shift();
+        if (item) {
+          await this.setVideo(item);
+          await this.save("queue");
+        } else {
+          this.state.playing = false;
+          this.state.position = this.currentPosition();
+          this.state.updatedAt = Date.now();
+          await this.save("state");
+        }
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "profile": {
+        const name = String(msg.name || "").trim().slice(0, 24) || a.name;
+        const color = /^#[0-9a-f]{6}$/i.test(msg.color || "") ? msg.color : a.color;
+        for (const s of this.ctx.getWebSockets()) {
+          const sa = s.deserializeAttachment();
+          if (sa && sa.id === a.id) s.serializeAttachment({ ...sa, name, color });
+        }
+        if (name !== a.name) this.system(`${a.name} is now known as ${name}.`);
+        this.pushUsers();
+        return;
+      }
+
+      case "settings": {
+        if (a.id !== this.hostId && a.id !== this.ownerId) return;
+        this.settings.hostOnly = !!msg.hostOnly;
+        await this.save("settings");
+        this.system(this.settings.hostOnly ? "Only the warden can control playback now." : "Everyone can control playback now.");
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "mod": {
+        // Only the warden or the room's owner can add or remove moderators.
+        if (a.id !== this.hostId && a.id !== this.ownerId) return;
+        const target = this.users().find((u) => u.id === msg.id);
+        if (!target || target.id === this.hostId || target.id === this.ownerId) return;
+        const has = this.mods.includes(target.id);
+        if (msg.on && !has) this.mods.push(target.id);
+        if (!msg.on && has) this.mods = this.mods.filter((x) => x !== target.id);
+        await this.save("mods");
+        this.system(msg.on ? `${a.name} made ${target.name} a moderator.` : `${a.name} removed ${target.name} as moderator.`);
+        this.pushUsers();
+        return;
+      }
+
+      case "kick":
+      case "ban": {
+        if (!this.isStaff(a.id)) return;
+        const targetId = String(msg.id || "");
+        if (!targetId || targetId === a.id || targetId === this.hostId || targetId === this.ownerId) return;
+        // Moderators can't remove other moderators; only the warden or owner can.
+        const actorIsTop = a.id === this.hostId || a.id === this.ownerId;
+        if (this.mods.includes(targetId) && !actorIsTop) return this.send(ws, { type: "error", text: "Only the warden can remove a moderator." });
+        const target = this.users().find((u) => u.id === targetId);
+        const targetName = target ? target.name : (msg.name || "Someone");
+        if (msg.type === "ban") {
+          this.bans[targetId] = { name: targetName, by: a.name, t: Date.now() };
+          this.mods = this.mods.filter((x) => x !== targetId);
+          await this.save("bans", "mods");
+          this.boot(targetId, { type: "banned", by: a.name });
+          this.system(`${a.name} banned ${targetName}.`);
+        } else {
+          if (!target) return;
+          this.boot(targetId, { type: "kicked", by: a.name });
+          this.system(`${a.name} removed ${targetName} from the room.`);
+        }
+        this.pushUsers();
+        return;
+      }
+
+      case "unban": {
+        if (!this.isStaff(a.id)) return;
+        const b = this.bans[msg.id];
+        if (!b) return;
+        delete this.bans[msg.id];
+        await this.save("bans");
+        this.system(`${a.name} unbanned ${b.name}.`);
+        this.pushUsers();
+        return;
+      }
+
+      case "make_host": {
+        if (a.id !== this.hostId && a.id !== this.ownerId) return;
+        const target = this.users().find((u) => u.id === msg.id);
+        if (!target) return;
+        this.hostId = target.id;
+        await this.save("hostId");
+        this.system(`${target.name} is now the warden (host).`);
+        this.pushUsers();
+        this.broadcast(this.snapshot());
+        return;
+      }
+    }
+  }
+
+  async webSocketClose(ws) {
+    await this.left(ws);
+  }
+  async webSocketError(ws) {
+    await this.left(ws);
+  }
+  async left(ws) {
+    const a = ws.deserializeAttachment();
+    try { ws.close(1000, "bye"); } catch {}
+    if (!a || !a.id || a.kicked) return;
+    // Is this person still connected in another tab?
+    const still = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === a.id);
+    if (still) return;
+    ws.serializeAttachment({ ...a, kicked: true }); // drop them from the list right away
+    const others = this.users().filter((u) => u.id !== a.id);
+    if (!others.length) {
+      // Room is empty: pause so it doesn't "keep playing" while nobody is here.
+      if (this.state.playing) {
+        this.state.position = this.currentPosition();
+        this.state.playing = false;
+        this.state.updatedAt = Date.now();
+        await this.save("state");
+      }
+      return;
+    }
+    this.system(`${a.name} left.`);
+    if (a.id === this.hostId) await this.ensureHost(a.id);
+    this.pushUsers();
+    this.broadcast(this.snapshot());
+  }
+}

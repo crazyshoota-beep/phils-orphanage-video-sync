@@ -1,0 +1,659 @@
+// Phils Orphanage Video Sync — client
+const $ = (s) => document.querySelector(s);
+
+// ---------- tiny storage helpers ----------
+const store = {
+  get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+const COLORS = ["#c9b37e", "#c96a37", "#7fa35c", "#8fa8b8", "#b58bb0", "#d4d0be", "#c94d4d", "#6fb3a2", "#ff00cf", "#4f8fe8"];
+
+// ---------- account (cookie session, created on first visit) ----------
+let me = null;
+const meReady = fetch("/api/me", { credentials: "same-origin" }).then((r) => r.json()).then((m) => { me = m; renderAccount(); return m; });
+
+async function saveProfile(patch) {
+  const r = await fetch("/api/me", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+  me = await r.json();
+  renderAccount();
+  return me;
+}
+
+function fillAvatar(el, user = me) {
+  el.innerHTML = "";
+  if (!user) return;
+  if (user.avatar) {
+    const img = document.createElement("img"); img.src = user.avatar; img.alt = ""; el.appendChild(img);
+    el.style.background = "#2a2a2a";
+  } else {
+    el.textContent = (user.name || "?").trim().charAt(0);
+    el.style.background = user.color;
+  }
+}
+
+function renderAccount() {
+  if (!me) return;
+  const btn = $("#avatarBtn");
+  btn.classList.add("avatar");
+  fillAvatar(btn);
+  fillAvatar($("#menuAvatar"));
+  $("#menuName").textContent = me.name;
+  $("#menuSignIn").hidden = !me.guest;
+  $("#menuDiscord").hidden = !(me.guest && me.discordEnabled);
+  $("#menuSignOut").hidden = me.guest;
+}
+$("#avatarBtn").addEventListener("click", (e) => { e.stopPropagation(); $("#accountMenu").hidden = !$("#accountMenu").hidden; });
+document.addEventListener("click", (e) => { if (!$("#accountMenu").contains(e.target)) $("#accountMenu").hidden = true; });
+async function signOut() {
+  await fetch("/api/logout", { method: "POST" });
+  location.href = "/";
+}
+$("#menuSignOut").addEventListener("click", signOut);
+
+// ---------- routing ----------
+const roomMatch = location.pathname.match(/^\/r\/([a-z0-9-]{3,32})\/?$/i);
+if (roomMatch) initRoom(roomMatch[1].toLowerCase());
+else if (/^\/me\/?$/.test(location.pathname)) initProfile();
+else initLanding();
+
+function makeCode() {
+  const a = ["creaky", "dusty", "damp", "rusty", "hollow", "faded", "musty", "drafty", "crooked", "silent"];
+  const b = ["attic", "cellar", "dorm", "chapel", "hallway", "stairwell", "boiler", "belltower", "pantry", "yard"];
+  const r = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  return `${r(a)}-${r(b)}-${Math.floor(10 + Math.random() * 90)}`;
+}
+function makeName() {
+  const a = ["Grubby", "Sooty", "Ragged", "Hungry", "Sneaky", "Dusty", "Scrappy", "Pale", "Quiet", "Lanky", "Muddy", "Shifty"];
+  const b = ["Orphan", "Urchin", "Chimneysweep", "Ghost", "Waif", "Rascal", "Mouse", "Pickpocket", "Stray", "Ragamuffin"];
+  const r = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  return r(a) + r(b);
+}
+
+function initLanding() {
+  $("#landing").hidden = false;
+  $("#createRoom").addEventListener("click", () => { location.href = `/r/${makeCode()}`; });
+  $("#joinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    let code = $("#joinCode").value.trim();
+    const m = code.match(/\/r\/([a-z0-9-]+)/i);
+    if (m) code = m[1];
+    code = code.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    if (code.length < 3) return;
+    location.href = `/r/${code}`;
+  });
+}
+
+async function initRoom(code) {
+  document.body.classList.add("in-room");
+  $("#room").hidden = false;
+  document.querySelectorAll(".room-only").forEach((el) => (el.hidden = false));
+  await meReady;
+  startRoom(code, me.name, me.color);
+}
+
+// ---------- profile page ----------
+async function initProfile() {
+  document.body.classList.add("in-profile");
+  $("#profile").hidden = false;
+  document.title = "Your account · Phils Orphanage Video Sync";
+  const params = new URLSearchParams(location.search);
+  const show = (tab) => {
+    document.querySelectorAll(".ptabs button").forEach((b) => b.classList.toggle("active", b.dataset.ptab === tab));
+    document.querySelectorAll("[data-pbody]").forEach((s) => (s.hidden = s.dataset.pbody !== tab));
+    history.replaceState(null, "", `/me?tab=${tab}`);
+    if (tab === "rooms") loadRooms();
+  };
+  document.querySelectorAll(".ptabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.ptab)));
+  await meReady;
+
+  const paint = () => {
+    fillAvatar($("#pAvatar"));
+    $("#pName").textContent = me.name;
+    $("#nameView").textContent = me.name;
+    $("#colorPick").value = me.color;
+    $("#colorHex").textContent = me.color;
+    $("#colorPill").style.background = me.color;
+    $("#pSwatches").querySelectorAll(".swatch").forEach((s) => s.classList.toggle("on", s.dataset.c === me.color));
+    const pv = $("#preview");
+    pv.innerHTML = "";
+    for (const line of ["Hi there!", "Choose a color you like 😊"]) {
+      const d = document.createElement("div");
+      const b = document.createElement("b"); b.style.color = me.color; b.textContent = me.name;
+      d.append(b, document.createTextNode(": " + line));
+      pv.appendChild(d);
+    }
+    renderAccountCard();
+  };
+
+  // Name: Edit -> input -> Save
+  const editing = (on) => {
+    $("#nameView").hidden = on; $("#nameEdit").hidden = !on;
+    $("#nameEditBtn").hidden = on; $("#nameSaveBtn").hidden = !on;
+    if (on) { $("#nameEdit").value = me.name; $("#nameEdit").focus(); $("#nameEdit").select(); }
+  };
+  $("#nameEditBtn").onclick = () => editing(true);
+  $("#nameForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const v = $("#nameEdit").value.trim();
+    if (v) await saveProfile({ name: v });
+    editing(false); paint();
+  });
+  $("#nameEdit").addEventListener("keydown", (e) => { if (e.key === "Escape") editing(false); });
+
+  // Colour: free picker plus quick swatches
+  for (const c of COLORS) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "swatch"; b.dataset.c = c; b.style.background = c; b.title = c;
+    b.onclick = async () => { me.color = c; paint(); await saveProfile({ color: c }); };
+    $("#pSwatches").appendChild(b);
+  }
+  $("#colorPick").addEventListener("input", (e) => { me.color = e.target.value; paint(); });
+  $("#colorPick").addEventListener("change", (e) => saveProfile({ color: e.target.value }).then(paint));
+
+  $("#pCreate").onclick = () => { location.href = `/r/${makeCode()}`; };
+  paint();
+  show(["rooms", "settings", "account"].includes(params.get("tab")) ? params.get("tab") : "rooms");
+  if (params.get("error") === "discord") { const p = document.createElement("p"); p.className = "err discord"; p.textContent = "Discord sign-in didn't go through. Try again."; $("#accountCard").prepend(p); }
+}
+
+function renderAccountCard() {
+  const card = $("#accountCard");
+  const err = card.querySelector(".err.discord");
+  card.innerHTML = "";
+  if (err) card.appendChild(err);
+  const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+  const p = (text, cls) => card.appendChild(el("p", { textContent: text, className: cls || "" }));
+
+  // small helper: a form that POSTs JSON and shows errors inline
+  function authForm(title, fields, button, endpoint, onOk) {
+    const box = el("form", { className: "auth-form" });
+    box.append(el("h4", { textContent: title }));
+    const inputs = {};
+    for (const f of fields) {
+      inputs[f.name] = el("input", { type: f.type || "text", placeholder: f.label, autocomplete: f.ac || "off", required: true, maxLength: f.max || 100 });
+      box.append(inputs[f.name]);
+    }
+    const msg = el("p", { className: "err" });
+    const btn = el("button", { type: "submit", className: "btn-solid", textContent: button });
+    box.append(msg, btn);
+    box.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      msg.textContent = "";
+      const data = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v.value]));
+      if (data.confirm !== undefined && data.confirm !== (data.password ?? data.next)) { msg.textContent = "The passwords don't match."; return; }
+      btn.disabled = true;
+      const r = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      const j = await r.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!r.ok) { msg.textContent = j.error || "Something went wrong."; return; }
+      onOk(box);
+    });
+    return box;
+  }
+
+  if (me.guest) {
+    p("You're a guest right now. This browser remembers you with a cookie, but if you clear your cookies or switch to another phone or PC, you'll come back as a new orphan.");
+    p("Pick a username and password to keep your account on Cloudflare. You'll be able to sign in from any device, and your name, colour and rooms come with you.", "note");
+    const grid = el("div", { className: "auth-grid" });
+    grid.append(
+      authForm("Create an account", [
+        { name: "username", label: "Username", ac: "username", max: 20 },
+        { name: "password", label: "Password (8+ characters)", type: "password", ac: "new-password" },
+        { name: "confirm", label: "Confirm password", type: "password", ac: "new-password" },
+      ], "Create account", "/api/register", () => location.reload()),
+      authForm("Already have one?", [
+        { name: "username", label: "Username", ac: "username", max: 20 },
+        { name: "password", label: "Password", type: "password", ac: "current-password" },
+      ], "Sign in", "/api/login", () => (location.href = "/me?tab=rooms"))
+    );
+    card.appendChild(grid);
+    if (me.discordEnabled) {
+      p("Or skip the password:", "note");
+      const a = el("a", { href: "/api/auth/discord", className: "discord-btn" });
+      a.innerHTML = $("#menuDiscord").querySelector("svg").outerHTML + "Sign in with Discord";
+      card.appendChild(a);
+    }
+  } else {
+    p(me.login ? `Signed in as @${me.login}.` : `Signed in with Discord as @${me.discord.username}.`);
+    p("Sign in with the same details on any phone or PC to pick up where you left off.", "note");
+    if (me.login) {
+      card.appendChild(authForm("Change password", [
+        { name: "current", label: "Current password", type: "password", ac: "current-password" },
+        { name: "next", label: "New password (8+ characters)", type: "password", ac: "new-password" },
+        { name: "confirm", label: "Confirm new password", type: "password", ac: "new-password" },
+      ], "Change password", "/api/password", (box) => { box.reset(); box.querySelector(".err").textContent = "Password changed."; }));
+    }
+    const b = el("button", { className: "signout", textContent: "Sign out" });
+    b.onclick = signOut; card.appendChild(b);
+  }
+}
+
+async function loadRooms() {
+  const rooms = await fetch("/api/me/rooms").then((r) => r.json()).catch(() => []);
+  const ul = $("#myRooms");
+  ul.innerHTML = "";
+  $("#noRooms").hidden = rooms.length > 0;
+  for (const r of rooms) {
+    const li = document.createElement("li");
+    const a = document.createElement("a"); a.href = `/r/${r.code}`; a.textContent = r.code;
+    const when = document.createElement("span"); when.className = "when"; when.textContent = timeAgo(r.lastVisited);
+    const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
+    x.onclick = async () => { await fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forget: r.code }) }); loadRooms(); };
+    li.append(a, when, x);
+    ul.appendChild(li);
+  }
+}
+function timeAgo(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} days ago`;
+}
+
+function startRoom(code, name, color) {
+  $("#roomCode").textContent = code;
+  document.title = `${code} · Phils Orphanage Video Sync`;
+
+  // ---- state ----
+  let ws = null, retry = 0, retry0 = false, activated = false;
+  let myId = null, ownerId = null, bans = [], stopped = false;
+  let state = null, queue = [], hostId = null, settings = { hostOnly: false }, users = [];
+  let clockOffset = 0, bestRtt = Infinity;
+  let player = null, playerReady = false, loadedId = null;
+  let suppressUntil = 0, lastSent = 0;
+  let lastCur = null, lastPoll = performance.now(), lastYtState = -1;
+
+  const serverNow = () => Date.now() + clockOffset;
+  const myRole = () => (users.find((u) => u.id === myId) || {}).role || null;
+  const isTop = () => myId && (myId === hostId || myId === ownerId);
+  const isStaff = () => isTop() || myRole() === "mod";
+  const canControl = () => !settings.hostOnly || isStaff();
+  const suppress = (ms = 1200) => { suppressUntil = performance.now() + ms; };
+  const suppressed = () => performance.now() < suppressUntil;
+  const expected = () => {
+    if (!state) return 0;
+    return state.playing ? state.position + ((serverNow() - state.updatedAt) / 1000) * (state.rate || 1) : state.position;
+  };
+
+  // ---- connection ----
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/api/room/${encodeURIComponent(code)}/ws`);
+    ws.onopen = () => {
+      retry = 0;
+      if (retry0) toast("Reconnected.");
+      retry0 = false;
+      send({ type: "hello" });
+      bestRtt = Infinity;
+      for (let i = 0; i < 5; i++) setTimeout(() => send({ type: "ping", t: Date.now() }), i * 250);
+    };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      handle(m);
+    };
+    ws.onclose = () => {
+      if (stopped) return;
+      if (!retry0) toast("Connection lost, reconnecting…");
+      retry0 = true;
+      const wait = Math.min(10000, 500 * 2 ** retry++);
+      setTimeout(connect, wait);
+    };
+  }
+  function send(m) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
+  }
+  setInterval(() => send({ type: "ping", t: Date.now() }), 15000);
+
+  function handle(m) {
+    switch (m.type) {
+      case "pong": {
+        const now = Date.now();
+        const rtt = now - m.t;
+        if (rtt <= bestRtt) { bestRtt = rtt; clockOffset = m.serverTime + rtt / 2 - now; }
+        break;
+      }
+      case "welcome":
+        myId = m.you;
+        $("#chatLog").innerHTML = "";
+        (m.chat || []).forEach(addChat);
+        break;
+      case "state":
+        state = m.state; queue = m.queue; hostId = m.hostId; settings = m.settings;
+        if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
+        renderQueue(); renderNowPlaying(); renderUsers();
+        applyState(true);
+        break;
+      case "users":
+        users = m.users; hostId = m.hostId; ownerId = m.ownerId; bans = m.bans || [];
+        renderUsers();
+        break;
+      case "kicked":
+      case "banned":
+        stopped = true;
+        showRemoved(m.type === "banned"
+          ? "You're banned from this room."
+          : `${m.by || "A moderator"} removed you from the room.`, m.type === "kicked");
+        break;
+      case "chat":
+        addChat(m);
+        break;
+      case "error":
+        toast(m.text);
+        break;
+    }
+  }
+
+  // ---- YouTube player ----
+  const ytReady = new Promise((res) => {
+    if (window.YT && window.YT.loaded) return res();
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev && prev(); res(); };
+  });
+  ytReady.then(() => {
+    player = new YT.Player("player", {
+      width: "100%", height: "100%",
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, enablejsapi: 1, origin: location.origin },
+      events: {
+        onReady: () => { playerReady = true; applyState(true); },
+        onStateChange: onYtState,
+      },
+    });
+  });
+
+  function applyState(force = false) {
+    const empty = !state || !state.videoId;
+    $("#emptyPlayer").hidden = !empty;
+    $("#unlock").hidden = activated || empty;
+    if (!playerReady || empty) {
+      if (playerReady && empty && loadedId) { suppress(); player.stopVideo(); loadedId = null; }
+      return;
+    }
+    const exp = expected();
+    if (loadedId !== state.videoId) {
+      loadedId = state.videoId;
+      suppress(2500);
+      if (state.playing) player.loadVideoById({ videoId: state.videoId, startSeconds: exp });
+      else player.cueVideoById({ videoId: state.videoId, startSeconds: state.position });
+      lastCur = null;
+      return;
+    }
+    const ps = player.getPlayerState();
+    const cur = player.getCurrentTime() || 0;
+    const tolerance = state.playing ? 1.0 : 0.4;
+    if (Math.abs(cur - exp) > tolerance && (force || ps !== YT.PlayerState.BUFFERING)) {
+      suppress();
+      player.seekTo(exp, true);
+      lastCur = exp;
+    }
+    const isPlaying = ps === YT.PlayerState.PLAYING || ps === YT.PlayerState.BUFFERING;
+    if (state.playing && !isPlaying && ps !== YT.PlayerState.ENDED) { suppress(); player.playVideo(); }
+    if (!state.playing && isPlaying) { suppress(); player.pauseVideo(); }
+  }
+
+  function onYtState(e) {
+    const S = YT.PlayerState;
+    const prev = lastYtState;
+    lastYtState = e.data;
+    if (e.data === S.ENDED) { send({ type: "ended", videoId: state && state.videoId }); return; }
+    if (!state || !state.videoId || suppressed()) return;
+    const cur = player.getCurrentTime() || 0;
+    if (e.data === S.PLAYING && !state.playing) {
+      userAction("play", cur);
+    } else if (e.data === S.PAUSED && state.playing && prev === S.PLAYING) {
+      userAction("pause", cur);
+    }
+  }
+
+  function userAction(type, position) {
+    if (!canControl()) { toast("Only the warden can control playback."); applyState(true); return; }
+    lastSent = performance.now();
+    // Update locally right away so the drift loop doesn't fight the user.
+    state = { ...state, position, updatedAt: serverNow(), playing: type === "play" ? true : type === "pause" ? false : state.playing };
+    send({ type, position });
+    renderNowPlaying();
+  }
+
+  // Poll loop: detects scrubbing and corrects drift.
+  setInterval(() => {
+    const now = performance.now();
+    const dt = (now - lastPoll) / 1000;
+    lastPoll = now;
+    if (!playerReady || !state || !state.videoId || loadedId !== state.videoId) return;
+    const ps = player.getPlayerState();
+    const cur = player.getCurrentTime() || 0;
+    const advancing = ps === YT.PlayerState.PLAYING;
+    if (lastCur !== null && !suppressed() && now - lastSent > 800) {
+      const jump = cur - lastCur - (advancing ? dt : 0);
+      if (Math.abs(jump) > 1.5 && Math.abs(cur - expected()) > 1.5) {
+        lastCur = cur;
+        userAction("seek", cur);
+        return;
+      }
+    }
+    lastCur = cur;
+    if (!suppressed()) applyState();
+  }, 500);
+
+  // ---- UI ----
+  function renderNowPlaying() {
+    const has = state && state.videoId;
+    $("#npTitle").textContent = has ? state.title || state.videoId : "Nothing playing";
+    $("#btnPlayPause").disabled = !has || !canControl();
+    $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
+    $("#btnNext").disabled = !queue.length || !canControl();
+    $("#playNow").disabled = !canControl();
+  }
+
+  function renderQueue() {
+    const ol = $("#queueList");
+    ol.innerHTML = "";
+    $("#queueCount").textContent = queue.length ? queue.length : "";
+    $("#queueEmpty").hidden = queue.length > 0;
+    queue.forEach((item, i) => {
+      const li = document.createElement("li");
+      const img = document.createElement("img");
+      img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy";
+      const info = document.createElement("div");
+      const t = document.createElement("div"); t.className = "qt"; t.textContent = item.title;
+      const by = document.createElement("div"); by.className = "qby"; by.textContent = `added by ${item.addedBy}`;
+      info.append(t, by);
+      const acts = document.createElement("div"); acts.className = "qa";
+      if (canControl()) {
+        const p = document.createElement("button"); p.className = "mini"; p.textContent = "▶"; p.title = "Play now";
+        p.onclick = () => send({ type: "queue_play", index: i });
+        const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove";
+        x.onclick = () => send({ type: "queue_remove", index: i });
+        acts.append(p, x);
+      }
+      li.append(img, info, acts);
+      ol.appendChild(li);
+    });
+  }
+
+  const ROLE_LABEL = { warden: "warden", owner: "owner", mod: "mod" };
+  function renderUsers() {
+    const ul = $("#userList");
+    ul.innerHTML = "";
+    $("#userCount").textContent = users.length;
+    for (const u of users) {
+      const li = document.createElement("li");
+      const n = document.createElement("span"); n.className = "uname"; n.textContent = u.name + (u.id === myId ? " (you)" : "");
+      li.append(n);
+      if (u.role) { const b = document.createElement("span"); b.className = "badge " + u.role; b.textContent = ROLE_LABEL[u.role]; li.append(b); }
+      if (canModerate(u)) {
+        li.classList.add("clickable");
+        li.title = "Moderate " + u.name;
+        li.onclick = (e) => { e.stopPropagation(); openUserMenu(u, li); };
+      }
+      const bar = document.createElement("span"); bar.className = "bar"; bar.style.background = u.color;
+      li.append(bar);
+      ul.appendChild(li);
+    }
+    // settings panel bits
+    $("#hostOnly").checked = !!settings.hostOnly;
+    $("#hostOnly").disabled = !isTop();
+    $("#hostHint").textContent = isTop() ? "You're the warden of this room." : myRole() === "mod" ? "You're a moderator here." : "Only the warden can change this.";
+    const bl = $("#banList");
+    bl.innerHTML = "";
+    $("#banSection").hidden = !isStaff();
+    $("#banEmpty").hidden = bans.length > 0;
+    for (const b of bans) {
+      const li = document.createElement("li");
+      const n = document.createElement("span"); n.textContent = b.name;
+      const x = document.createElement("button"); x.className = "mini"; x.textContent = "unban";
+      x.onclick = () => send({ type: "unban", id: b.id });
+      li.append(n, x); bl.appendChild(li);
+    }
+    renderNowPlaying();
+    renderQueue();
+  }
+
+  function canModerate(u) {
+    if (!myId || u.id === myId || u.id === ownerId || u.id === hostId) return false;
+    if (isTop()) return true;
+    return myRole() === "mod" && u.role !== "mod";
+  }
+
+  const userMenu = $("#userMenu");
+  document.addEventListener("click", (e) => { if (!userMenu.contains(e.target)) userMenu.hidden = true; });
+  function openUserMenu(u, anchor) {
+    userMenu.innerHTML = "";
+    const head = document.createElement("div"); head.className = "um-head"; head.textContent = u.name;
+    userMenu.append(head);
+    const item = (label, fn, danger) => {
+      const b = document.createElement("button"); b.textContent = label; if (danger) b.className = "danger";
+      b.onclick = () => { userMenu.hidden = true; fn(); };
+      userMenu.append(b);
+    };
+    if (isTop()) {
+      if (u.role === "mod") item("Remove moderator", () => send({ type: "mod", id: u.id, on: false }));
+      else item("Make moderator", () => send({ type: "mod", id: u.id, on: true }));
+      item("Make warden (host)", () => send({ type: "make_host", id: u.id }));
+    }
+    item("Remove from room", () => send({ type: "kick", id: u.id }), true);
+    item("Ban from room", () => { if (confirm(`Ban ${u.name} from this room? They won't be able to come back until someone unbans them.`)) send({ type: "ban", id: u.id }); }, true);
+    const r = anchor.getBoundingClientRect();
+    userMenu.hidden = false;
+    userMenu.style.top = Math.min(window.innerHeight - userMenu.offsetHeight - 8, r.bottom + 4) + "px";
+    userMenu.style.left = Math.max(8, r.right - userMenu.offsetWidth) + "px";
+  }
+
+  function showRemoved(text, canRejoin) {
+    try { player && player.pauseVideo && player.pauseVideo(); } catch {}
+    $("#removedText").textContent = text;
+    $("#removedRejoin").hidden = !canRejoin;
+    $("#removed").hidden = false;
+  }
+  $("#removedRejoin").onclick = () => location.reload();
+
+  function addChat(m) {
+    const log = $("#chatLog");
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const li = document.createElement("li");
+    if (m.system) {
+      li.className = "sys"; li.textContent = m.text;
+    } else {
+      const who = document.createElement("span"); who.className = "who"; who.style.color = m.color; who.textContent = m.from;
+      const txt = document.createElement("span"); txt.textContent = m.text;
+      li.title = new Date(m.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      li.append(who, txt);
+    }
+    log.appendChild(li);
+    while (log.children.length > 200) log.firstChild.remove();
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  let toastTimer;
+  function toast(text) {
+    const t = $("#toast");
+    t.textContent = text; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), 3000);
+  }
+
+  function parseYouTube(input) {
+    const s = input.trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    try {
+      const u = new URL(s.startsWith("http") ? s : "https://" + s);
+      const host = u.hostname.replace(/^www\.|^m\.|^music\./, "");
+      if (host === "youtu.be") return u.pathname.slice(1, 12);
+      if (host === "youtube.com" || host === "youtube-nocookie.com") {
+        if (u.searchParams.get("v")) return u.searchParams.get("v").slice(0, 11);
+        const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/);
+        if (m) return m[1];
+      }
+    } catch {}
+    return null;
+  }
+
+  // ---- wire up controls ----
+  function addVideo(mode) {
+    const id = parseYouTube($("#urlInput").value);
+    if (!id) return toast("That doesn't look like a YouTube link.");
+    send({ type: mode, videoId: id });
+    $("#urlInput").value = "";
+    toast(mode === "load" ? "Playing now." : "Added to the playlist.");
+  }
+  $("#addForm").addEventListener("submit", (e) => { e.preventDefault(); addVideo("queue_add"); });
+  $("#playNow").onclick = () => addVideo("load");
+
+  // Settings panel (name, colour, host lock)
+  const settingsEl = $("#settings");
+  $("#settingsBtn").onclick = (e) => { e.stopPropagation(); settingsEl.hidden = !settingsEl.hidden; };
+  document.addEventListener("click", (e) => { if (!settingsEl.hidden && !settingsEl.contains(e.target)) settingsEl.hidden = true; });
+  $("#nameInput").value = name;
+  const sendProfile = async () => {
+    const p = await saveProfile({ name, color });
+    send({ type: "profile", name: p.name, color: p.color });
+  };
+  $("#nameInput").addEventListener("change", (e) => {
+    name = e.target.value.trim().slice(0, 24) || name;
+    e.target.value = name;
+    sendProfile();
+  });
+  const sw = $("#swatches");
+  for (const c of COLORS) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "swatch" + (c === color ? " on" : "");
+    b.style.background = c; b.title = c;
+    b.onclick = () => { color = c; sw.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === b)); sendProfile(); };
+    sw.appendChild(b);
+  }
+
+  // Browsers block sound until the page has been clicked once.
+  activated = !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+  const onFirstClick = () => { activated = true; $("#unlock").hidden = true; applyState(true); document.removeEventListener("pointerdown", onFirstClick); };
+  document.addEventListener("pointerdown", onFirstClick);
+  $("#btnPlayPause").onclick = () => {
+    if (!state || !state.videoId) return;
+    const cur = playerReady ? player.getCurrentTime() || 0 : expected();
+    userAction(state.playing ? "pause" : "play", cur);
+    applyState(true);
+  };
+  $("#btnNext").onclick = () => send({ type: "next" });
+  $("#btnResync").onclick = () => applyState(true);
+  $("#chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("#chatInput").value.trim();
+    if (!text) return;
+    send({ type: "chat", text });
+    $("#chatInput").value = "";
+  });
+  $("#hostOnly").addEventListener("change", (e) => send({ type: "settings", hostOnly: e.target.checked }));
+  $("#copyLink").onclick = async () => {
+    const link = `${location.origin}/r/${code}`;
+    try { await navigator.clipboard.writeText(link); toast("Invite link copied."); }
+    catch { prompt("Copy this link:", link); }
+  };
+  document.querySelectorAll(".tab").forEach((t) =>
+    t.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
+      document.querySelectorAll(".pane").forEach((b) => (b.hidden = b.dataset.body !== t.dataset.tab));
+    })
+  );
+
+  connect();
+}

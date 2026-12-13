@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Phils Orphanage Video Sync</title>
+  <meta name="description" content="Watch YouTube together, in sync, at Phil's Orphanage." />
+  <link rel="icon" href="/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Roboto:wght@300;400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- ======= Background: the old orphanage ======= -->
+  <div class="scene" aria-hidden="true">
+    <div class="sky"></div>
+    <svg class="orphanage" viewBox="0 0 1600 700" preserveAspectRatio="xMidYMax slice">
+      <defs>
+        <radialGradient id="moonGlow">
+          <stop offset="0" stop-color="#e9e4c8" stop-opacity=".55" />
+          <stop offset=".35" stop-color="#bdb995" stop-opacity=".15" />
+          <stop offset="1" stop-color="#000" stop-opacity="0" />
+        </radialGradient>
+        <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#262b27" />
+          <stop offset="1" stop-color="#121513" />
+        </linearGradient>
+        <linearGradient id="grime" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#000" stop-opacity=".0" />
+          <stop offset=".7" stop-color="#1d1a10" stop-opacity=".35" />
+          <stop offset="1" stop-color="#000" stop-opacity=".7" />
+        </linearGradient>
+        <radialGradient id="lampGlow">
+          <stop offset="0" stop-color="#e0a64a" stop-opacity=".45" />
+          <stop offset="1" stop-color="#e0a64a" stop-opacity="0" />
+        </radialGradient>
+        <filter id="rough">
+          <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4" />
+          <feDisplacementMap in="SourceGraphic" scale="3" />
+        </filter>
+        <!-- a single boarded window -->
+        <g id="boarded">
+          <rect width="34" height="50" fill="#080a09" />
+          <rect x="-4" y="12" width="42" height="7" fill="#3a3326" transform="rotate(-8 17 15)" />
+          <rect x="-4" y="30" width="42" height="7" fill="#332c20" transform="rotate(6 17 33)" />
+        </g>
+        <g id="broken">
+          <rect width="34" height="50" fill="#0a0d0c" />
+          <path d="M0 0 L14 0 L9 14 L20 22 L6 30 L0 26Z" fill="#2c332f" opacity=".7" />
+          <path d="M34 50 L24 50 L28 38 L34 36Z" fill="#2c332f" opacity=".6" />
+          <path d="M17 0 V50 M0 25 H34" stroke="#171a18" stroke-width="3" />
+        </g>
+        <g id="dark">
+          <rect width="34" height="50" fill="#0b0e0d" />
+          <path d="M17 0 V50 M0 25 H34" stroke="#1c201d" stroke-width="3" />
+        </g>
+      </defs>
+
+      <!-- moon -->
+      <circle cx="1250" cy="140" r="170" fill="url(#moonGlow)" />
+      <circle cx="1250" cy="140" r="44" fill="#d8d3b5" opacity=".85" />
+      <circle cx="1238" cy="128" r="9" fill="#bdb795" opacity=".6" />
+      <circle cx="1266" cy="156" r="6" fill="#bdb795" opacity=".5" />
+
+      <!-- far hills -->
+      <path d="M0 520 Q200 470 380 500 T760 480 T1150 495 T1600 470 V700 H0Z" fill="#141917" />
+
+      <!-- dead tree -->
+      <g fill="none" stroke="#070908" stroke-linecap="round">
+        <path d="M220 640 C225 560 210 500 230 420" stroke-width="22" />
+        <path d="M228 470 C190 440 160 430 120 380" stroke-width="10" />
+        <path d="M150 410 C140 380 150 360 135 330" stroke-width="5" />
+        <path d="M230 430 C260 390 300 370 330 320" stroke-width="9" />
+        <path d="M300 360 C330 350 350 360 380 340" stroke-width="4" />
+        <path d="M232 425 C235 380 222 340 240 290" stroke-width="7" />
+        <path d="M238 320 C255 300 250 280 270 260" stroke-width="3" />
+        <path d="M120 380 C110 370 100 372 88 360" stroke-width="3" />
+      </g>
+
+      <!-- the building -->
+      <g filter="url(#rough)">
+        <!-- left wing -->
+        <rect x="440" y="430" width="170" height="190" fill="url(#wall)" />
+        <path d="M430 432 L525 372 L620 432Z" fill="#0c0f0d" />
+        <!-- main block -->
+        <rect x="600" y="330" width="560" height="290" fill="url(#wall)" />
+        <!-- sagging roof with holes -->
+        <path d="M585 334 L700 250 Q880 238 1060 252 L1175 334Z" fill="#0b0d0c" />
+        <path d="M760 268 l22 -4 l-6 16Z M960 262 l30 2 l-12 18Z" fill="#2a302c" opacity=".55" />
+        <!-- bell tower -->
+        <rect x="840" y="170" width="80" height="110" fill="#151917" />
+        <path d="M830 172 L880 96 L930 172Z" fill="#0a0c0b" />
+        <rect x="862" y="200" width="36" height="46" rx="18" fill="#050606" />
+        <path d="M880 96 L880 72 M870 82 L892 80" stroke="#0a0c0b" stroke-width="4" transform="rotate(14 880 96)" />
+        <!-- chimney -->
+        <rect x="1080" y="232" width="34" height="70" fill="#121513" />
+        <rect x="1074" y="226" width="46" height="10" fill="#0a0c0b" />
+        <!-- grime overlay -->
+        <rect x="600" y="330" width="560" height="290" fill="url(#grime)" />
+        <rect x="440" y="430" width="170" height="190" fill="url(#grime)" />
+      </g>
+
+      <!-- faded sign on the facade -->
+      <text x="880" y="356" text-anchor="middle" class="facade-sign">PHIL'S HOME FOR ORPHANS</text>
+
+      <!-- windows, upper floor -->
+      <use href="#boarded" x="630" y="380" />
+      <use href="#dark" x="690" y="380" />
+      <use href="#broken" x="750" y="380" />
+      <g class="lit-window">
+        <circle cx="827" cy="405" r="70" fill="url(#lampGlow)" />
+        <rect x="810" y="380" width="34" height="50" fill="#c98f3a" />
+        <path d="M827 380 V430 M810 405 H844" stroke="#3b2a12" stroke-width="3" />
+      </g>
+      <use href="#dark" x="930" y="380" />
+      <use href="#boarded" x="990" y="380" />
+      <use href="#broken" x="1050" y="380" />
+      <use href="#dark" x="1105" y="380" />
+      <!-- windows, ground floor -->
+      <use href="#broken" x="630" y="500" />
+      <use href="#boarded" x="690" y="500" />
+      <use href="#dark" x="750" y="500" />
+      <use href="#boarded" x="990" y="500" />
+      <use href="#dark" x="1050" y="500" />
+      <use href="#broken" x="1105" y="500" />
+      <use href="#boarded" x="470" y="490" />
+      <use href="#dark" x="540" y="490" />
+
+      <!-- front door (arched, boarded) -->
+      <path d="M840 620 V520 Q880 480 920 520 V620Z" fill="#070807" />
+      <rect x="828" y="540" width="104" height="9" fill="#3a3326" transform="rotate(-12 880 544)" />
+      <rect x="828" y="575" width="104" height="9" fill="#2f281d" transform="rotate(10 880 579)" />
+      <path d="M820 620 H940 L950 640 H810Z" fill="#101311" />
+
+      <!-- broken picket fence -->
+      <g fill="#0a0c0b">
+        <rect x="0" y="626" width="1600" height="6" />
+        <rect x="0" y="650" width="1600" height="5" />
+      </g>
+      <g fill="#0a0c0b" id="pickets">
+        <path d="M40 670 V615 l7 -10 l7 10 V670Z" /><path d="M80 670 V612 l7 -10 l7 10 V670Z" />
+        <path d="M120 670 V618 l7 -10 l7 10 V670Z" transform="rotate(-9 127 670)" />
+        <path d="M200 670 V614 l7 -10 l7 10 V670Z" /><path d="M240 670 V616 l7 -10 l7 10 V670Z" />
+        <path d="M320 670 V630 l7 -6 l3 6 V670Z" /><path d="M360 670 V612 l7 -10 l7 10 V670Z" transform="rotate(7 367 670)" />
+        <path d="M400 670 V615 l7 -10 l7 10 V670Z" /><path d="M520 670 V613 l7 -10 l7 10 V670Z" />
+        <path d="M560 670 V640 l5 -8 l9 8 V670Z" /><path d="M640 670 V615 l7 -10 l7 10 V670Z" transform="rotate(-14 647 670)" />
+        <path d="M1000 670 V614 l7 -10 l7 10 V670Z" /><path d="M1040 670 V616 l7 -10 l7 10 V670Z" />
+        <path d="M1120 670 V612 l7 -10 l7 10 V670Z" transform="rotate(11 1127 670)" />
+        <path d="M1160 670 V615 l7 -10 l7 10 V670Z" /><path d="M1240 670 V636 l7 -6 l4 6 V670Z" />
+        <path d="M1280 670 V613 l7 -10 l7 10 V670Z" /><path d="M1320 670 V615 l7 -10 l7 10 V670Z" />
+        <path d="M1400 670 V614 l7 -10 l7 10 V670Z" transform="rotate(-6 1407 670)" />
+        <path d="M1480 670 V616 l7 -10 l7 10 V670Z" /><path d="M1520 670 V612 l7 -10 l7 10 V670Z" />
+        <path d="M1560 670 V615 l7 -10 l7 10 V670Z" />
+      </g>
+      <!-- ground -->
+      <path d="M0 660 Q400 645 800 662 T1600 655 V700 H0Z" fill="#060807" />
+    </svg>
+    <div class="fog fog-1"></div>
+    <div class="fog fog-2"></div>
+    <div class="grain"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <!-- ======= Top bar ======= -->
+  <header class="topbar">
+    <a href="/" class="brand" title="Home"><img src="/logo.png" alt="" /><span>Phils <i>&#9654;</i> Orphanage</span></a>
+    <div class="room-only top-mid" hidden>
+      <button class="icon" id="copyLink" title="Copy invite link" aria-label="Copy invite link">
+        <svg viewBox="0 0 24 24"><path d="M18 16.1c-.8 0-1.4.3-2 .8l-7.1-4.2c.1-.2.1-.5.1-.7s0-.5-.1-.7L16 7.2c.5.5 1.2.8 2 .8 1.7 0 3-1.3 3-3s-1.3-3-3-3-3 1.3-3 3c0 .2 0 .5.1.7L8 9.8C7.5 9.3 6.8 9 6 9c-1.7 0-3 1.3-3 3s1.3 3 3 3c.8 0 1.5-.3 2-.8l7.1 4.2c-.1.2-.1.4-.1.6 0 1.6 1.3 2.9 2.9 2.9s2.9-1.3 2.9-2.9-1.2-2.9-2.8-2.9z"/></svg>
+      </button>
+      <form id="addForm" class="url-form">
+        <input id="urlInput" placeholder="Enter YouTube url here" autocomplete="off" />
+        <button class="url-now" type="button" id="playNow" title="Play now instead of queueing">Play now</button>
+      </form>
+    </div>
+    <nav class="room-only top-right" hidden>
+      <button class="tab" data-tab="queue"><svg viewBox="0 0 24 24"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm15-1V9l5 4z"/></svg>Playlist <span id="queueCount" class="count"></span></button>
+      <button class="tab active" data-tab="chat"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H7l-3 3z"/></svg>Chat</button>
+      <button class="icon" id="settingsBtn" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </nav>
+    <div class="account">
+      <button id="avatarBtn" class="avatar-btn" title="Your account" aria-label="Your account"></button>
+      <div id="accountMenu" class="menu" hidden>
+        <div class="menu-head"><span class="avatar" id="menuAvatar"></span><span id="menuName"></span></div>
+        <a href="/me?tab=rooms"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>My Rooms</a>
+        <a href="/me?tab=settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Settings</a>
+        <a href="/me?tab=account" id="menuSignIn" hidden><svg viewBox="0 0 24 24"><path d="M11 7 9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5zm9 12h-8v2h8a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-8v2h8z"/></svg>Sign in / Create account</a>
+        <a href="/api/auth/discord" id="menuDiscord" hidden><svg viewBox="0 0 24 24"><path d="M20 5.3A17 17 0 0 0 15.9 4l-.5 1a15.6 15.6 0 0 0-6.8 0l-.5-1A17 17 0 0 0 4 5.3 18 18 0 0 0 .9 17.5 17 17 0 0 0 6 20l1.1-1.7a11 11 0 0 1-1.7-.8l.4-.3a12 12 0 0 0 12.4 0l.4.3a11 11 0 0 1-1.7.8L18 20a17 17 0 0 0 5.1-2.5A18 18 0 0 0 20 5.3zM8.5 15c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm7 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Sign in with Discord</a>
+        <button id="menuSignOut" hidden><svg viewBox="0 0 24 24"><path d="M10 17l1.4-1.4L8.8 13H20v-2H8.8l2.6-2.6L10 7l-5 5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z"/></svg>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======= Landing ======= -->
+  <main id="landing" class="landing" hidden>
+    <img src="/logo.png" alt="Phil's Orphanage" class="landing-logo" />
+    <h1>Phils Orphanage <span>Video Sync</span></h1>
+    <p class="tagline">A simple place to watch YouTube videos together.</p>
+    <button class="big-btn" id="createRoom">Create Room</button>
+    <form id="joinForm" class="join">
+      <input id="joinCode" placeholder="or enter a room code" autocomplete="off" maxlength="40" />
+      <button type="submit">Join</button>
+    </form>
+  </main>
+
+  <!-- ======= Profile (/me) ======= -->
+  <main id="profile" class="profile" hidden>
+    <div class="profile-top">
+      <div class="profile-head"><span class="avatar xl" id="pAvatar"></span><span id="pName"></span></div>
+      <div class="ptabs">
+        <button data-ptab="rooms">My Rooms</button>
+        <button data-ptab="settings">Settings</button>
+        <button data-ptab="account">Account</button>
+      </div>
+    </div>
+    <div class="pbody">
+      <section data-pbody="rooms" hidden>
+        <ul id="myRooms" class="my-rooms"></ul>
+        <div id="noRooms" class="card center" hidden>
+          <p>You haven't been in any rooms yet.</p>
+          <button class="big-btn small" id="pCreate">Create Room</button>
+        </div>
+      </section>
+      <section data-pbody="settings" hidden>
+        <h3>Name</h3>
+        <div class="card">
+          <p>Your user name will be visible in the viewers list and the chat.</p>
+          <form class="field" id="nameForm">
+            <span id="nameView"></span>
+            <input id="nameEdit" maxlength="24" hidden />
+            <button type="button" class="link" id="nameEditBtn">Edit</button>
+            <button type="submit" class="link" id="nameSaveBtn" hidden>Save</button>
+          </form>
+        </div>
+        <h3>Color</h3>
+        <div class="card">
+          <p>Your color will be visible in the chat.</p>
+          <label class="color-pill" id="colorPill"><input type="color" id="colorPick" /><span id="colorHex"></span></label>
+          <div class="swatches" id="pSwatches"></div>
+          <h4>Preview</h4>
+          <div class="preview" id="preview"></div>
+        </div>
+      </section>
+      <section data-pbody="account" hidden>
+        <h3>Account</h3>
+        <div class="card" id="accountCard"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ======= Room ======= -->
+  <main id="room" class="room" hidden>
+    <section class="left">
+      <div class="player-frame">
+        <div id="player"></div>
+        <div id="emptyPlayer" class="empty-player">No Video</div>
+        <button id="unlock" class="unlock" hidden>Click to join the show</button>
+      </div>
+      <div class="below-player">
+        <div class="titles">
+          <div class="np-title" id="npTitle">Nothing playing</div>
+          <div class="room-name">Room <span id="roomCode"></span></div>
+        </div>
+        <div class="np-controls">
+          <button class="ctl" id="btnPlayPause" disabled>Play</button>
+          <button class="ctl" id="btnNext" disabled>Skip</button>
+          <button class="ctl" id="btnResync" title="Snap back to the room's position">Resync</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="right">
+      <div class="pane" data-body="chat">
+        <ul id="chatLog" class="chat-log"></ul>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" placeholder="Send a message" maxlength="500" autocomplete="off" />
+        </form>
+        <div class="people-head"><svg viewBox="0 0 24 24"><path d="M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13zm8 0h-1a4.6 4.6 0 0 1 2 3.5V19h6v-2.5c0-2.3-4.7-3.5-7-3.5z"/></svg><span id="userCount">0</span></div>
+        <ul id="userList" class="user-list"></ul>
+      </div>
+      <div class="pane" data-body="queue" hidden>
+        <ol id="queueList" class="queue-list"></ol>
+        <p id="queueEmpty" class="empty-note">The playlist is empty. Paste a link up top.</p>
+      </div>
+    </aside>
+
+    <div id="settings" class="settings" hidden>
+      <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
+      <div class="swatches" id="swatches"></div>
+      <label class="check"><input type="checkbox" id="hostOnly" /> Only the warden (host) controls playback</label>
+      <p class="hint" id="hostHint"></p>
+      <div id="banSection" hidden>
+        <div class="ban-title">Banned</div>
+        <ul id="banList" class="ban-list"></ul>
+        <p class="hint" id="banEmpty">Nobody's banned.</p>
+      </div>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+    <div id="userMenu" class="user-menu" hidden></div>
+    <div id="removed" class="removed" hidden>
+      <div class="removed-card">
+        <img src="/logo.png" alt="" />
+        <p id="removedText"></p>
+        <div class="removed-actions">
+          <button class="ctl" id="removedRejoin">Rejoin</button>
+          <a class="ctl" href="/">Back to the orphanage</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://www.youtube.com/iframe_api" async></script>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

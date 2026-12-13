@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "phils-orphanage-video-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "USERS", "class_name": "User" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["User"] }
+  ],
+  // Discord sign-in (optional): set DISCORD_CLIENT_ID here and add the secret with
+  //   npx wrangler secret put DISCORD_CLIENT_SECRET
+  "vars": { "DISCORD_CLIENT_ID": "" }
+}

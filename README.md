@@ -1,0 +1,72 @@
+# Phils Orphanage Video Sync
+
+Watch YouTube together in synced rooms. It runs on a Cloudflare Worker, with one Durable Object per room, and fits within the free plan.
+
+## Features
+- Rooms with shareable links (`/r/creaky-attic-42`)
+- Synced play, pause and seek, with drift correction and clock sync
+- Queue with auto-advance, "play now" and remove
+- Chat with history (the last 60 messages)
+- A host ("the warden") who can lock playback so only they control it, and can hand host to someone else
+- Host passes to the next person automatically when the warden leaves
+- Moderation (click a person in the list):
+  - The room's creator is its **owner** and always has full powers.
+  - The warden/owner can make or remove **moderators** and hand over warden.
+  - Warden, owner and mods can **remove** (kick) or **ban** people. Mods can't remove other mods.
+  - Bans stick to the account. The banned list, with **unban** buttons, is in the ⚙ menu.
+- Accounts:
+  - Everyone starts as a guest automatically (cookie, nothing to fill in)
+  - **Username + password** accounts are stored on Cloudflare, so they work on any phone or PC
+  - **Sign in with Discord** (optional, see below)
+  - Profile page (`/me`) with My Rooms, Settings (name, colour with live preview) and Account tabs
+
+## How accounts are stored
+- Each account is its own Durable Object (`User`) holding the profile and the room history.
+- Passwords are hashed with PBKDF2-SHA256 (100,000 rounds, random salt) and never stored as plain text.
+- Sessions use a signed, HttpOnly cookie. The signing key is generated once and kept in a Durable Object. You can set your own with `npx wrangler secret put SESSION_SECRET`.
+- There's no "forgot password" because there's no email. You (the admin) can reset someone's password by deleting their login and having them create the account again. Discord sign-in avoids passwords altogether.
+
+## Turning on "Sign in with Discord"
+1. Go to https://discord.com/developers/applications and click **New Application**. Name it "Phils Orphanage Video Sync".
+2. Open **OAuth2**:
+   - Copy the **Client ID**.
+   - Click **Reset Secret** and copy the **Client Secret**.
+   - Under **Redirects**, add `https://<your-site>/api/auth/discord/callback` (for example `https://phils-orphanage-video-sync.<you>.workers.dev/api/auth/discord/callback`).
+3. Put the Client ID in `wrangler.jsonc` → `vars.DISCORD_CLIENT_ID`, or add it in the Cloudflare dashboard under the Worker's **Settings → Variables and Secrets**.
+4. Add the secret: `npx wrangler secret put DISCORD_CLIENT_SECRET`, or add it as a **Secret** in the same dashboard page.
+5. Redeploy. The Discord button appears in the account menu and on the Account tab.
+
+## Project layout
+```
+src/index.js      Worker + Room Durable Object (WebSocket hibernation API)
+public/           Static site (index.html, style.css, app.js, logo.png)
+wrangler.jsonc    Cloudflare config
+```
+
+## Run locally
+```bash
+npm install
+npx wrangler dev
+# open http://localhost:8787
+```
+
+## Deploy option A: from your PC
+```bash
+npm install
+npx wrangler login
+npx wrangler deploy
+```
+You'll get a URL like `https://phils-orphanage-video-sync.<you>.workers.dev`.
+
+## Deploy option B: from GitHub (auto-deploys on every push)
+1. Create a new GitHub repo and push this folder to it.
+2. In the Cloudflare dashboard, go to **Workers & Pages → Create → Import a repository** and pick the repo.
+3. Leave the build command empty. The deploy command is `npx wrangler deploy`.
+4. Save and deploy. Every push to `main` redeploys automatically.
+
+To use your own domain, open the Worker and go to **Settings → Domains & Routes → Add custom domain**.
+
+## Notes
+- Video titles come from YouTube's oEmbed endpoint and are looked up by the Worker.
+- An empty room pauses itself and remembers where it was, so the next person picks up from there.
+- Some videos have embedding disabled by the uploader. Those won't play in any embed, including this one.
