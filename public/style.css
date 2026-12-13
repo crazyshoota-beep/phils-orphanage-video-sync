@@ -322,3 +322,12 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .file-thumb.vimeo { color: #1ab7ea; font-weight: 700; }
 .file-thumb.soundcloud { color: #ff5500; }
 .file-thumb.twitch { color: #9146ff; }
+.queue-list li.now { background: #2a1a14; box-shadow: inset 3px 0 0 var(--accent); }
+.queue-list li.now .qby { color: var(--accent-hi); }
+.badge.temp { color: #9ec27a; }
+.queue-list li.draggable { grid-template-columns: 16px 72px 1fr auto; }
+.grip { cursor: grab; color: var(--faint); font-size: 16px; touch-action: none; user-select: none; text-align: center; }
+.grip:hover { color: var(--text); }
+.queue-list li.dragging { opacity: 0.5; }
+.queue-list li.drop-above { box-shadow: inset 0 2px 0 #4f8fe8; }
+.queue-list li.drop-below { box-shadow: inset 0 -2px 0 #4f8fe8; }

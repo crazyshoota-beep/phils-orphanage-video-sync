@@ -332,7 +332,16 @@ export class Room extends DurableObject {
         updatedAt: Date.now(),
         rate: 1,
       };
+      // The playlist is a library: videos stay after they play. index = the one playing now.
       this.queue = (await this.ctx.storage.get("queue")) || [];
+      const idx = await this.ctx.storage.get("index");
+      if (idx === undefined) {
+        const st = (await this.ctx.storage.get("state")) || {};
+        const cur = st.videoId || st.url || st.ref;
+        if (cur) { this.queue.unshift({ kind: st.kind || "youtube", videoId: st.videoId || null, url: st.url || null, ref: st.ref || null, title: st.title, addedBy: "" }); this.index = 0; }
+        else this.index = -1;
+      } else this.index = idx;
+      this.tempId = null; // stand-in controller when no warden/mod is online (not saved)
       this.chat = (await this.ctx.storage.get("chat")) || [];
       this.hostId = (await this.ctx.storage.get("hostId")) || null;
       this.settings = (await this.ctx.storage.get("settings")) || { hostOnly: false };
@@ -385,6 +394,7 @@ export class Room extends DurableObject {
   roleOf(id) {
     if (id === this.hostId) return "warden";
     if (this.mods.includes(id)) return "mod";
+    if (id === this.tempId) return "temp";
     return null;
   }
   isStaff(id) {
@@ -415,6 +425,7 @@ export class Room extends DurableObject {
       type: "state",
       state: this.state,
       queue: this.queue,
+      index: this.index,
       hostId: this.hostId,
       settings: this.settings,
       roomName: this.roomName,
@@ -430,26 +441,14 @@ export class Room extends DurableObject {
     for (const k of keys) obj[k] = k === "hostId" ? this.hostId : this[k];
     await this.ctx.storage.put(obj);
   }
-  async ensureHost(excludeId) {
-    const list = this.users().filter((u) => u.id !== excludeId);
-    if (!list.length) return;
-    if (!this.ownerId) {
-      this.ownerId = list[0].id;
-      await this.ctx.storage.put("ownerId", this.ownerId);
-    }
-    const owner = list.find((u) => u.id === this.ownerId);
-    if (owner && this.hostId !== owner.id && !list.some((u) => u.id === this.hostId)) {
-      this.hostId = owner.id;
-      await this.save("hostId");
-      this.system(`${owner.name} is the warden (host).`);
-      return;
-    }
-    if (!this.hostId || !list.some((u) => u.id === this.hostId)) {
-      const next = owner || list.find((u) => this.mods.includes(u.id)) || list[0];
-      this.hostId = next.id;
-      await this.save("hostId");
-      this.system(`${next.name} is now the warden (host).`);
-    }
+  // The warden seat is permanent: it's only filled automatically for a brand-new room.
+  async ensureHost() {
+    const list = this.users();
+    if (!list.length || this.hostId) return;
+    this.hostId = list[0].id;
+    this.ownerId = this.ownerId || list[0].id;
+    await this.ctx.storage.put({ hostId: this.hostId, ownerId: this.ownerId });
+    this.system(`${list[0].name} opened the room and is its warden.`);
   }
   system(text) {
     const msg = { type: "chat", system: true, text, t: Date.now() };
@@ -460,7 +459,25 @@ export class Room extends DurableObject {
   }
   canControl(a) {
     // Warden and mods always; everyone else only if the warden opened up playback.
+    return !!this.settings.openPlayback || this.isStaff(a.id) || a.id === this.tempId;
+  }
+  // Adding/removing playlist videos: warden and mods, or everyone in an open room.
+  canEdit(a) {
     return !!this.settings.openPlayback || this.isStaff(a.id);
+  }
+  // If no warden or mod is online, the person who's been here longest is the stand-in.
+  updateTemp() {
+    const list = this.users();
+    const staffOn = list.some((u) => this.isStaff(u.id));
+    let next = null;
+    if (!staffOn && list.length) next = list.some((u) => u.id === this.tempId) ? this.tempId : list[0].id;
+    if (next !== this.tempId) {
+      this.tempId = next;
+      const who = list.find((u) => u.id === next);
+      if (who) this.system(`No warden or mods online, so ${who.name} is in charge of playback for now.`);
+      return true;
+    }
+    return false;
   }
   mediaKey() {
     const st = this.state;
@@ -534,7 +551,8 @@ export class Room extends DurableObject {
       this.send(ws, { type: "welcome", you: id, chat: this.chat });
       if (!wasPresent) this.system(`${name} wandered in.`);
       await this.ensureHost();
-      this.send(ws, this.snapshot());
+      const changed = this.updateTemp();
+      if (changed) this.broadcast(this.snapshot()); else this.send(ws, this.snapshot());
       this.pushUsers();
       return;
     }
@@ -570,7 +588,8 @@ export class Room extends DurableObject {
 
       case "load": // play now
       case "queue_add": {
-        if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
+        if (!this.canEdit(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
+        if (this.queue.length >= MAX_QUEUE) return this.send(ws, { type: "error", text: "The playlist is full. Remove some videos first." });
         let item;
         const kind = msg.kind || (msg.url ? "file" : "youtube");
         if (kind === "vimeo") {
@@ -604,25 +623,44 @@ export class Room extends DurableObject {
           item = { kind: "youtube", videoId, title, addedBy: a.name };
         }
         const title = item.title;
+        this.queue.push(item);
         if (msg.type === "load" || !this.mediaKey()) {
+          this.index = this.queue.length - 1;
           await this.setVideo(item);
           this.system(`${a.name} put on “${title}”.`);
         } else {
-          if (this.queue.length >= MAX_QUEUE) return this.send(ws, { type: "error", text: "The queue is full." });
-          this.queue.push(item);
-          await this.save("queue");
-          this.system(`${a.name} queued “${title}”.`);
+          this.system(`${a.name} added “${title}” to the playlist.`);
         }
+        await this.save("queue", "index");
         this.broadcast(this.snapshot());
         return;
       }
 
       case "queue_remove": {
-        if (!this.canControl(a)) return;
+        if (!this.canEdit(a)) return;
         const i = msg.index | 0;
         if (i < 0 || i >= this.queue.length) return;
         this.queue.splice(i, 1);
-        await this.save("queue");
+        // Keep "what's next" pointing at the right video.
+        if (i <= this.index) this.index -= 1;
+        await this.save("queue", "index");
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "queue_move": {
+        // Drag-and-drop reordering (warden and mods).
+        if (!this.canEdit(a)) return;
+        const from = msg.from | 0, to = msg.to | 0;
+        const n = this.queue.length;
+        if (from < 0 || from >= n || to < 0 || to >= n || from === to) return;
+        const [item] = this.queue.splice(from, 1);
+        this.queue.splice(to, 0, item);
+        // Keep the "now playing" marker on the same video.
+        if (this.index === from) this.index = to;
+        else if (from < this.index && to >= this.index) this.index -= 1;
+        else if (from > this.index && to <= this.index) this.index += 1;
+        await this.save("queue", "index");
         this.broadcast(this.snapshot());
         return;
       }
@@ -631,10 +669,11 @@ export class Room extends DurableObject {
         if (!this.canControl(a)) return;
         const i = msg.index | 0;
         if (i < 0 || i >= this.queue.length) return;
-        const [item] = this.queue.splice(i, 1);
+        const item = this.queue[i];
+        this.index = i;
         await this.setVideo(item);
-        await this.save("queue");
-        this.system(`${a.name} skipped to “${item.title}”.`);
+        await this.save("index");
+        this.system(`${a.name} put on “${item.title}”.`);
         this.broadcast(this.snapshot());
         return;
       }
@@ -645,10 +684,11 @@ export class Room extends DurableObject {
         if (msg.type === "next" && !this.canControl(a)) return;
         if (msg.type === "ended" && (msg.key || msg.videoId) !== this.mediaKey()) return;
         if (msg.type === "ended" && !this.state.playing) return;
-        const item = this.queue.shift();
+        const item = this.queue[this.index + 1];
         if (item) {
+          this.index += 1;
           await this.setVideo(item);
-          await this.save("queue");
+          await this.save("index");
         } else {
           this.state.playing = false;
           this.state.position = this.currentPosition();
@@ -696,7 +736,9 @@ export class Room extends DurableObject {
         if (!msg.on && has) this.mods = this.mods.filter((x) => x !== target.id);
         await this.save("mods");
         this.system(msg.on ? `${a.name} made ${target.name} a moderator.` : `${a.name} removed ${target.name} as moderator.`);
+        this.updateTemp();
         this.pushUsers();
+        this.broadcast(this.snapshot());
         return;
       }
 
@@ -757,6 +799,7 @@ export class Room extends DurableObject {
         this.hostId = target.id;
         await this.save("hostId", "mods");
         this.system(`${a.name} handed the warden role to ${target.name}.`);
+        this.updateTemp();
         this.pushUsers();
         this.broadcast(this.snapshot());
         return;
@@ -771,7 +814,7 @@ export class Room extends DurableObject {
         await this.ctx.storage.put("closed", true);
         this.closed = true;
         this.state = { kind: "youtube", videoId: null, url: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
-        this.queue = []; this.chat = []; this.mods = []; this.bans = {}; this.roomName = ""; this.hostId = null; this.ownerId = null;
+        this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = ""; this.hostId = null; this.ownerId = null; this.tempId = null;
         return;
       }
     }
@@ -793,6 +836,7 @@ export class Room extends DurableObject {
     ws.serializeAttachment({ ...a, kicked: true }); // drop them from the list right away
     const others = this.users().filter((u) => u.id !== a.id);
     if (!others.length) {
+      this.tempId = null;
       // Room is empty: pause so it doesn't "keep playing" while nobody is here.
       if (this.state.playing) {
         this.state.position = this.currentPosition();
@@ -803,7 +847,7 @@ export class Room extends DurableObject {
       return;
     }
     this.system(`${a.name} left.`);
-    if (a.id === this.hostId) await this.ensureHost(a.id);
+    this.updateTemp();
     this.pushUsers();
     this.broadcast(this.snapshot());
   }

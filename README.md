@@ -6,7 +6,9 @@ Watch YouTube together in synced rooms. It runs on a Cloudflare Worker, with one
 - Rooms with shareable links (`/r/creaky-attic-42`)
 - Synced play, pause and seek, with drift correction and clock sync
 - Plays YouTube links and **direct links** to media files (mp4, webm, mp3, wav, ogg, m4a, flac) on any web server
-- Queue with auto-advance, "play now" and remove
+- Rooms are permanent, like Discord channels: the playlist is a library that stays in the room, and the warden stays the warden even when offline
+- Playlist: add, play now, drag to reorder, remove; plays through in order
+- When no warden or mod is online, the first person in the room is temporarily "in charge" of playback (play, pause, scrub, pick from the playlist)
 - Chat with history (the last 60 messages)
 - A host ("the warden") who can lock playback so only they control it, and can hand host to someone else
 - Host passes to the next person automatically when the warden leaves

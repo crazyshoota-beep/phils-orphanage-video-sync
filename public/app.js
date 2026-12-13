@@ -260,7 +260,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "";
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -271,7 +271,8 @@ function startRoom(code, name, color) {
   const myRole = () => (users.find((u) => u.id === myId) || {}).role || null;
   const isTop = () => !!myId && myId === hostId; // the warden
   const isStaff = () => isTop() || myRole() === "mod";
-  const canControl = () => !!settings.openPlayback || isStaff();
+  const canControl = () => !!settings.openPlayback || isStaff() || myRole() === "temp"; // play, pause, scrub, pick from playlist
+  const canEdit = () => !!settings.openPlayback || isStaff(); // add or remove playlist videos
   const suppress = (ms = 1200) => { suppressUntil = performance.now() + ms; };
   const suppressed = () => performance.now() < suppressUntil;
   const expected = () => {
@@ -322,7 +323,7 @@ function startRoom(code, name, color) {
         (m.chat || []).forEach(addChat);
         break;
       case "state":
-        state = m.state; queue = m.queue; hostId = m.hostId; settings = m.settings;
+        state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
@@ -621,7 +622,7 @@ function startRoom(code, name, color) {
   }
 
   function userAction(type, position) {
-    if (!canControl()) { toast("Only the warden and mods can control playback."); applyState(true); return; }
+    if (!canControl()) { toast("Only the warden, mods or whoever's in charge can control playback."); applyState(true); return; }
     lastSent = performance.now();
     // Update locally right away so the drift loop doesn't fight the user.
     state = { ...state, position, updatedAt: serverNow(), playing: type === "play" ? true : type === "pause" ? false : state.playing };
@@ -663,10 +664,11 @@ function startRoom(code, name, color) {
     $("#npTitle").textContent = has ? state.title || mediaKey(state) : "Nothing playing";
     $("#btnPlayPause").disabled = !has || !canControl();
     $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
-    $("#btnNext").disabled = !queue.length || !canControl();
-    $("#playNow").disabled = !canControl();
-    $("#urlInput").disabled = !canControl();
-    $("#urlInput").placeholder = canControl() ? "Enter media url here" : "Only the warden and mods can add videos";
+    $("#btnNext").disabled = curIndex + 1 >= queue.length || !canControl();
+    $("#playNow").disabled = !canEdit();
+    $("#addToList").disabled = !canEdit();
+    $("#urlInput").disabled = !canEdit();
+    $("#urlInput").placeholder = canEdit() ? "Enter media url here" : "Only the warden and mods can add videos";
     fileEl.controls = canControl();
   }
 
@@ -677,6 +679,14 @@ function startRoom(code, name, color) {
     $("#queueEmpty").hidden = queue.length > 0;
     queue.forEach((item, i) => {
       const li = document.createElement("li");
+      li.dataset.index = i;
+      if (i === curIndex) li.className = "now";
+      if (canEdit() && queue.length > 1) {
+        const grip = document.createElement("span"); grip.className = "grip"; grip.textContent = "⠿"; grip.title = "Drag to reorder";
+        grip.addEventListener("pointerdown", (e) => startDrag(e, li, i));
+        li.append(grip);
+        li.classList.add("draggable");
+      }
       let img;
       if (item.kind && item.kind !== "youtube") {
         img = document.createElement("div"); img.className = "file-thumb " + item.kind;
@@ -687,22 +697,56 @@ function startRoom(code, name, color) {
       }
       const info = document.createElement("div");
       const t = document.createElement("div"); t.className = "qt"; t.textContent = item.title;
-      const by = document.createElement("div"); by.className = "qby"; by.textContent = `added by ${item.addedBy}`;
+      const by = document.createElement("div"); by.className = "qby";
+      by.textContent = i === curIndex ? "▶ now playing" : item.addedBy ? `added by ${item.addedBy}` : "";
       info.append(t, by);
       const acts = document.createElement("div"); acts.className = "qa";
-      if (canControl()) {
-        const p = document.createElement("button"); p.className = "mini"; p.textContent = "▶"; p.title = "Play now";
+      if (canControl() && i !== curIndex) {
+        const p = document.createElement("button"); p.className = "mini"; p.textContent = "▶"; p.title = "Play this";
         p.onclick = () => send({ type: "queue_play", index: i });
-        const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove";
-        x.onclick = () => send({ type: "queue_remove", index: i });
-        acts.append(p, x);
+        acts.append(p);
+      }
+      if (canEdit()) {
+        const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove from playlist";
+        x.onclick = () => { if (confirm(`Remove “${item.title}” from the playlist?`)) send({ type: "queue_remove", index: i }); };
+        acts.append(x);
       }
       li.append(img, info, acts);
       ol.appendChild(li);
     });
   }
 
-  const ROLE_LABEL = { warden: "warden", mod: "mod" };
+  // Drag-to-reorder with pointer events, so it works with a mouse and on phones.
+  function startDrag(e, li, from) {
+    e.preventDefault();
+    const ol = $("#queueList");
+    li.classList.add("dragging");
+    let to = from;
+    const move = (ev) => {
+      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+      const over = el && el.closest("#queueList li");
+      ol.querySelectorAll("li").forEach((x) => x.classList.remove("drop-above", "drop-below"));
+      if (!over || over === li) { to = from; return; }
+      const r = over.getBoundingClientRect();
+      const idx = +over.dataset.index;
+      const below = ev.clientY > r.top + r.height / 2;
+      over.classList.add(below ? "drop-below" : "drop-above");
+      to = below ? idx + (idx < from ? 1 : 0) : idx - (idx > from ? 1 : 0);
+    };
+    const up = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      li.classList.remove("dragging");
+      ol.querySelectorAll("li").forEach((x) => x.classList.remove("drop-above", "drop-below"));
+      if (to !== from) send({ type: "queue_move", from, to });
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+  }
+
+  const ROLE_LABEL = { warden: "warden", mod: "mod", temp: "in charge" };
   function renderUsers() {
     const ul = $("#userList");
     ul.innerHTML = "";

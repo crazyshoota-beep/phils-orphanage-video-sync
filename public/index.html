@@ -30,7 +30,8 @@
     <div class="room-only top-mid" hidden>
       <form id="addForm" class="url-form">
         <input id="urlInput" placeholder="Enter media url here" autocomplete="off" />
-        <button class="url-now" type="button" id="playNow" title="Play now instead of queueing">Play now</button>
+        <button class="url-now" type="submit" id="addToList" title="Add to the end of the playlist">Add to playlist</button>
+        <button class="url-now" type="button" id="playNow" title="Add it and play it straight away">Play now</button>
         <div class="sources" id="sources" hidden>
           <a href="https://www.youtube.com" target="_blank" rel="noopener" class="source yt" data-tip="youtube.com or youtu.be links, Shorts and live streams">
             <span class="yt-mark"><svg viewBox="0 0 24 24"><path d="M9 7.5v9l7.5-4.5z"/></svg></span>YouTube
@@ -159,7 +160,7 @@
       </div>
       <div class="pane" data-body="queue" hidden>
         <ol id="queueList" class="queue-list"></ol>
-        <p id="queueEmpty" class="empty-note">The playlist is empty. Paste a link up top.</p>
+        <p id="queueEmpty" class="empty-note">The playlist is empty. Videos added here stay in the room for everyone.</p>
       </div>
     </aside>
 
