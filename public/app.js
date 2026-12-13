@@ -367,41 +367,45 @@ function startRoom(code, name, color) {
   let ytPlayer = null, ytReadyFlag = false, ytState = -1;
 
   const ytReady = new Promise((res) => {
-    if (window.YT && window.YT.loaded) return res();
+    if (window.YT && window.YT.Player) return res();
     const prev = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => { prev && prev(); res(); };
   });
-  ytReady.then(() => {
-    ytPlayer = new YT.Player("player", {
-      width: "100%", height: "100%",
-      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1, enablejsapi: 1, origin: location.origin },
-      events: {
-        onReady: () => { ytReadyFlag = true; applyState(true); },
-        onStateChange: (e) => {
-          const S = YT.PlayerState;
-          ytState = e.data;
-          const map = { [S.PLAYING]: "playing", [S.PAUSED]: "paused", [S.BUFFERING]: "buffering", [S.ENDED]: "ended" };
-          if (map[e.data]) onMediaState(map[e.data]);
-        },
-      },
-    });
-  });
+  const YT_STATE = () => ({ [YT.PlayerState.PLAYING]: "playing", [YT.PlayerState.PAUSED]: "paused", [YT.PlayerState.BUFFERING]: "buffering", [YT.PlayerState.ENDED]: "ended" });
 
+  // The YouTube player is only ever created WITH the room's video in it, so nobody can end up
+  // pressing play on an empty YouTube player (which plays YouTube's own default videos).
   const YTP = {
-    ready: () => ytReadyFlag,
-    load(st, start, playing) {
+    ready: () => true,
+    async load(st, start, playing) {
+      await ytReady;
+      if (!ytPlayer) {
+        ytReadyFlag = false;
+        ytPlayer = new YT.Player("player", {
+          width: "100%", height: "100%", videoId: st.videoId,
+          playerVars: { autoplay: playing ? 1 : 0, start: Math.floor(start), playsinline: 1, rel: 0, modestbranding: 1, enablejsapi: 1, origin: location.origin },
+          events: {
+            onReady: () => {
+              ytReadyFlag = true;
+              ytPlayer.seekTo(start, true);
+              if (playing) ytPlayer.playVideo(); else ytPlayer.pauseVideo();
+            },
+            onStateChange: (e) => { ytState = e.data; const s = YT_STATE()[e.data]; if (s) notify(YTP, s); },
+            onError: () => { if (current === YTP) toast("That YouTube video can't be played here (the uploader may have blocked embedding)."); },
+          },
+        });
+        return;
+      }
+      if (!ytReadyFlag) return;
       if (playing) ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start });
       else ytPlayer.cueVideoById({ videoId: st.videoId, startSeconds: start });
     },
-    status() {
-      const S = YT.PlayerState;
-      return { [S.PLAYING]: "playing", [S.PAUSED]: "paused", [S.BUFFERING]: "buffering", [S.ENDED]: "ended" }[ytPlayer.getPlayerState()] || "idle";
-    },
-    time: () => ytPlayer.getCurrentTime() || 0,
-    seek: (t) => ytPlayer.seekTo(t, true),
-    play: () => ytPlayer.playVideo(),
-    pause: () => ytPlayer.pauseVideo(),
-    stop: () => { try { ytPlayer.stopVideo(); } catch {} },
+    status: () => (ytReadyFlag ? YT_STATE()[ytPlayer.getPlayerState()] || "idle" : "idle"),
+    time: () => (ytReadyFlag ? ytPlayer.getCurrentTime() || 0 : 0),
+    seek: (t) => { if (ytReadyFlag) ytPlayer.seekTo(t, true); },
+    play: () => { if (ytReadyFlag) ytPlayer.playVideo(); },
+    pause: () => { if (ytReadyFlag) ytPlayer.pauseVideo(); },
+    stop: () => { if (ytReadyFlag) { try { ytPlayer.stopVideo(); } catch {} } },
   };
 
   let fileWaiting = false;
@@ -448,7 +452,7 @@ function startRoom(code, name, color) {
     get() { return this.t + (this.on ? (performance.now() - this.at) / 1000 : 0); },
   });
   const blocked = (e) => { if (e && e.name === "NotAllowedError") { activated = false; $("#unlock").hidden = false; } };
-  const notify = (P, st) => { if (current === P) onMediaState(st); };
+  function notify(P, st) { if (current === P) onMediaState(st); }
 
   // Vimeo
   let vimeo = null, vStatus = "idle";
@@ -465,7 +469,9 @@ function startRoom(code, name, color) {
         vimeo.on("timeupdate", (d) => vClock.set(d.seconds));
         vimeo.on("bufferstart", () => { if (vStatus === "playing") vStatus = "buffering"; });
         vimeo.on("bufferend", () => { if (vStatus === "buffering") vStatus = "playing"; });
-        vimeo.on("error", () => { if (current === VIMEOP) toast("That Vimeo video can't be played here (it may not allow embedding)."); });
+        vimeo.on("error", (e) => {
+          if (current === VIMEOP && e && /Privacy|NotFound|Password|Unsupported/i.test(e.name || "")) toast("That Vimeo video can't be played here (it may be private or not allow embedding).");
+        });
       } else {
         await vimeo.loadVideo(st.ref).catch(() => {});
       }
@@ -558,7 +564,7 @@ function startRoom(code, name, color) {
   const playerFor = (st) => ({ file: FILEP, vimeo: VIMEOP, soundcloud: SCP, twitch: TWP }[st && st.kind] || YTP);
 
   function showPlayer(kind) {
-    $("#player").style.visibility = kind === "youtube" ? "visible" : "hidden";
+    $("#ytWrap").hidden = kind !== "youtube";
     fileEl.hidden = kind !== "file";
     $("#vimeoHost").hidden = kind !== "vimeo";
     $("#scFrame").hidden = kind !== "soundcloud";
@@ -644,7 +650,7 @@ function startRoom(code, name, color) {
     lastCur = cur;
     // Safety net: if the YouTube embed ends up on a different video (e.g. someone clicked a
     // suggested video inside the player), snap it back to the room's video.
-    if (current === YTP && !suppressed() && ytPlayer.getVideoData) {
+    if (current === YTP && ytReadyFlag && !suppressed() && ytPlayer.getVideoData) {
       const vid = (ytPlayer.getVideoData() || {}).video_id;
       if (vid && vid !== state.videoId) { loadedId = null; applyState(true); return; }
     }
