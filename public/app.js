@@ -508,7 +508,7 @@ function timeAgo(t) {
 }
 
 function startRoom(code, name, color) {
-  $("#roomCode").textContent = `Room ${code}`;
+  $("#roomCode").textContent = "";
   document.title = `${code} · Phils Orphanage Video Sync`;
 
   // ---- state ----
@@ -1168,7 +1168,7 @@ function startRoom(code, name, color) {
     const note = $("#roomTypeNote");
     note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Permanent room";
     note.className = "room-type " + roomType;
-    $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : `Room ${code}`;
+    $("#roomCode").textContent = roomName || "Unnamed room";
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
     const input = $("#roomNameInput");
     if (document.activeElement !== input) input.value = roomName;
