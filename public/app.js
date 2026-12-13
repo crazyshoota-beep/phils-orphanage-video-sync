@@ -393,9 +393,9 @@ async function loadAdmin() {
   for (const u of rights) {
     const li = document.createElement("li");
     const n = document.createElement("span"); n.className = "an"; n.textContent = "@" + u.username;
-    const b = document.createElement("span"); b.className = "badge " + (u.role === "admin" ? "admin" : "yours"); b.textContent = u.role === "admin" ? "admin" : "can make rooms";
+    const b = document.createElement("span"); b.className = "badge " + (u.role === "maker" ? "yours" : "admin"); b.textContent = u.role === "creator" ? "creator" : u.role === "admin" ? "admin" : "can make rooms";
     li.append(n, b);
-    if (!u.builtIn) {
+    if (!u.builtIn && (u.role !== "admin" || me.isCreator)) {
       const x = document.createElement("button"); x.className = "mini danger"; x.textContent = "remove";
       x.onclick = async () => { if (confirm(`Take website rights away from @${u.username}?`)) { await post("/api/admin/remove-right", { id: u.id }); loadAdmin(); } };
       li.append(x);

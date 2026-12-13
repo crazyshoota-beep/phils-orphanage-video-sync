@@ -151,7 +151,8 @@ async function handleInteraction(request, env, url) {
   const opt = (n) => ((sub.options || []).find((o) => o.name === n) || {}).value;
   const reg = registry(env);
   const callerRole = await reg.discordRole(caller.id);
-  const callerIsAdmin = isAdminProfile(env, { discord: { username: caller.username } }) || callerRole === "admin";
+  const callerIsCreator = isAdminProfile(env, { discord: { username: caller.username } }); // you and Phil
+  const callerIsAdmin = callerIsCreator || callerRole === "admin";
   const target = () => { const id = opt("user"); const u = (i.data.resolved && i.data.resolved.users && i.data.resolved.users[id]) || {}; return { id, username: u.username || id }; };
   const adminOnly = () => reply("Only the website admins can do that.");
   const site = url.origin;
@@ -168,7 +169,7 @@ async function handleInteraction(request, env, url) {
         "**Admins only**",
         "`/sync allow @user`: let someone make permanent rooms",
         "`/sync remove @user`: take their rights away",
-        "`/sync admin @user`: make someone a website admin",
+        "`/sync admin @user`: make someone a website admin (creators only)",
         "`/sync delete <room code>`: delete a permanent room",
         "",
         `Website: ${site}`,
@@ -190,7 +191,8 @@ async function handleInteraction(request, env, url) {
     case "remove": {
       if (!callerIsAdmin) return adminOnly();
       const t = target();
-      if (isAdminProfile(env, { discord: { username: t.username } })) return reply("You can't remove a main admin.");
+      if (isAdminProfile(env, { discord: { username: t.username } })) return reply("You can't remove a creator.");
+      if ((await reg.discordRole(t.id)) === "admin" && !callerIsCreator) return reply("Only the creators can remove an admin.");
       await reg.setDiscordRole(t.id, null);
       // also clear any switch set on the website's Admin tab
       const users = await reg.users();
@@ -198,7 +200,7 @@ async function handleInteraction(request, env, url) {
       return reply(`🚫 @${t.username} no longer has website rights.`);
     }
     case "admin": {
-      if (!callerIsAdmin) return adminOnly();
+      if (!callerIsCreator) return reply("Only the creators (crazyshoota and thephilosopher.) can make new admins.");
       const t = target();
       await reg.setDiscordRole(t.id, "admin", t.username, caller.username);
       return reply(`👑 @${t.username} is now a website admin.`);
@@ -206,7 +208,7 @@ async function handleInteraction(request, env, url) {
     case "list": {
       const d = await reg.discordRoles();
       const rows = Object.values(d).sort((a, b) => a.role.localeCompare(b.role)).map((r) => `• @${r.username}: ${r.role === "admin" ? "admin" : "can make rooms"}`);
-      return reply(`**Website admins:** @${ADMIN_DISCORD.join(", @")}\n` + (rows.length ? rows.join("\n") : "Nobody else has been given rights yet."));
+      return reply(`**Creators:** @${ADMIN_DISCORD.join(", @")}\n` + (rows.length ? rows.join("\n") : "Nobody else has been given rights yet."));
     }
     case "rooms": {
       const rooms = Object.values(await reg.rooms());
@@ -261,8 +263,8 @@ export default {
       const guest = !profile.login && !profile.discord;
       if (!guest) await registry(env).touchUser(uid, { name: profile.name, discord: profile.discord ? profile.discord.username : null, discordId: profile.discord ? profile.discord.id : null, login: profile.login || null, color: profile.color, avatar: profile.avatar || null });
       const roles = await rolesFor(env, uid, profile);
-      const siteRole = roles.isAdmin ? "Admin" : roles.isMaker ? "Room maker" : "Member";
-      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env), ...(roles.isAdmin ? { discordAppId: env.DISCORD_CLIENT_ID || null, botReady: !!(env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY) } : {}) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
+      const siteRole = isAdminProfile(env, profile) ? "Creator" : roles.isAdmin ? "Admin" : roles.isMaker ? "Room maker" : "Member";
+      return json({ id: uid, ...profile, guest, ...roles, siteRole, discordEnabled: discordEnabled(env), ...(roles.isAdmin ? { isCreator: isAdminProfile(env, profile), discordAppId: env.DISCORD_CLIENT_ID || null, botReady: !!(env.DISCORD_BOT_TOKEN && env.DISCORD_PUBLIC_KEY) } : {}) }, setCookie ? { headers: { "Set-Cookie": setCookie } } : {});
     }
     if (path === "/api/me/rooms") {
       const uid = await readSession(env, request);
@@ -383,12 +385,15 @@ export default {
       }
       if (path === "/api/admin/rights") {
         const d = await registry(env).discordRoles();
-        const list = ADMIN_DISCORD.map((u) => ({ username: u, role: "admin", builtIn: true }))
+        const list = ADMIN_DISCORD.map((u) => ({ username: u, role: "creator", builtIn: true }))
           .concat(Object.entries(d).map(([id, r]) => ({ id, username: r.username, role: r.role, by: r.by, at: r.at })));
         return json(list);
       }
       if (path === "/api/admin/remove-right") {
-        if (body.id) await registry(env).setDiscordRole(String(body.id), null);
+        const id = String(body.id || "");
+        if (!id) return json({ ok: true });
+        if ((await registry(env).discordRole(id)) === "admin" && !isAdminProfile(env, profile)) return json({ error: "Only the creators can remove an admin." }, { status: 403 });
+        await registry(env).setDiscordRole(id, null);
         return json({ ok: true });
       }
       if (path === "/api/admin/register-commands") {
