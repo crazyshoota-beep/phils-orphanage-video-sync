@@ -1,6 +1,24 @@
 // Phils Orphanage Video Sync — client
 const $ = (s) => document.querySelector(s);
 
+// In-site confirmation box: askBox(title, text, okLabel) -> Promise<boolean>
+function askBox(title, text, ok = "OK") {
+  return new Promise((resolve) => {
+    const m = document.getElementById("confirmModal");
+    document.getElementById("cfTitle").textContent = title;
+    document.getElementById("cfText").textContent = text;
+    document.getElementById("cfOk").textContent = ok;
+    m.hidden = false;
+    const done = (v) => { m.hidden = true; document.removeEventListener("keydown", key); resolve(v); };
+    const key = (e) => { if (e.key === "Escape") done(false); if (e.key === "Enter") done(true); };
+    document.getElementById("cfOk").onclick = () => done(true);
+    document.getElementById("cfCancel").onclick = () => done(false);
+    m.onclick = (e) => { if (e.target === m) done(false); };
+    document.addEventListener("keydown", key);
+    setTimeout(() => document.getElementById("cfOk").focus(), 30);
+  });
+}
+
 // ---------- tiny storage helpers ----------
 const store = {
   get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
@@ -419,7 +437,7 @@ async function loadAdmin() {
     li.append(n, b);
     if (!u.builtIn && (u.role !== "admin" || me.isCreator)) {
       const x = document.createElement("button"); x.className = "mini danger"; x.textContent = "remove";
-      x.onclick = async () => { if (confirm(`Take website rights away from @${u.username}?`)) { await post("/api/admin/remove-right", { id: u.id }); loadAdmin(); } };
+      x.onclick = async () => { if (await askBox("Remove rights?", `Take website rights away from @${u.username}?`, "Remove")) { await post("/api/admin/remove-right", { id: u.id }); loadAdmin(); } };
       li.append(x);
     }
     ul.appendChild(li);
@@ -433,7 +451,7 @@ async function loadAdmin() {
     const t = document.createElement("span"); t.className = "note"; t.textContent = r.type === "official" ? "official" : `saved by ${r.createdBy}`;
     const del = document.createElement("button"); del.className = "mini danger"; del.textContent = "delete";
     del.onclick = async () => {
-      if (!confirm(`Delete “${r.name}”? Everyone in it is removed and its playlist is wiped.`)) return;
+      if (!(await askBox("Delete room?", `Delete “${r.name}”? Everyone in it is removed and its playlist is wiped.`, "Delete"))) return;
       await post("/api/admin/delete-room", { code: r.code });
       loadAdmin();
     };
@@ -958,7 +976,7 @@ function startRoom(code, name, color) {
       }
       if (canEdit()) {
         const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove from playlist";
-        x.onclick = () => { if (confirm(`Remove “${item.title}” from the playlist?`)) send({ type: "queue_remove", index: i }); };
+        x.onclick = async () => { if (await askBox("Remove video?", `Remove “${item.title}” from the playlist?`, "Remove")) send({ type: "queue_remove", index: i }); };
         acts.append(x);
       }
       li.append(img, info, acts);
@@ -967,29 +985,56 @@ function startRoom(code, name, color) {
   }
 
   // Drag-to-reorder with pointer events, so it works with a mouse and on phones.
+  // Graphical drag: the grabbed card follows the pointer and the others slide out of the way.
   function startDrag(e, li, from) {
     e.preventDefault();
     const ol = $("#queueList");
-    li.classList.add("dragging");
+    const items = [...ol.children];
+    const rects = items.map((x) => x.getBoundingClientRect());
+    const gap = items.length > 1 ? rects[1].top - rects[0].bottom : 6;
+    const slot = rects[from].height + gap;
+    const startY = e.clientY;
     let to = from;
+    li.classList.add("lifted");
+    items.forEach((x) => { if (x !== li) x.classList.add("shifting"); });
     const move = (ev) => {
-      const el = document.elementFromPoint(ev.clientX, ev.clientY);
-      const over = el && el.closest("#queueList li");
-      ol.querySelectorAll("li").forEach((x) => x.classList.remove("drop-above", "drop-below"));
-      if (!over || over === li) { to = from; return; }
-      const r = over.getBoundingClientRect();
-      const idx = +over.dataset.index;
-      const below = ev.clientY > r.top + r.height / 2;
-      over.classList.add(below ? "drop-below" : "drop-above");
-      to = below ? idx + (idx < from ? 1 : 0) : idx - (idx > from ? 1 : 0);
+      const dy = ev.clientY - startY;
+      li.style.transform = `translateY(${dy}px) scale(1.03)`;
+      // Where would the card's centre land?
+      const centre = rects[from].top + rects[from].height / 2 + dy;
+      to = from;
+      for (let i = 0; i < rects.length; i++) {
+        if (i === from) continue;
+        const mid = rects[i].top + rects[i].height / 2;
+        if (i > from && centre > mid) to = Math.max(to, i);
+        if (i < from && centre < mid) to = Math.min(to, i);
+      }
+      items.forEach((x, i) => {
+        if (x === li) return;
+        let shift = 0;
+        if (from < to && i > from && i <= to) shift = -slot;
+        if (from > to && i < from && i >= to) shift = slot;
+        x.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+      // Scroll the list a bit when dragging near its edges
+      const box = ol.getBoundingClientRect();
+      if (ev.clientY < box.top + 30) ol.scrollTop -= 8;
+      else if (ev.clientY > box.bottom - 30) ol.scrollTop += 8;
     };
     const up = () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", up);
-      li.classList.remove("dragging");
-      ol.querySelectorAll("li").forEach((x) => x.classList.remove("drop-above", "drop-below"));
-      if (to !== from) send({ type: "queue_move", from, to });
+      if (to !== from) {
+        // Update straight away so it doesn't jump back while the server confirms.
+        const [moved] = queue.splice(from, 1);
+        queue.splice(to, 0, moved);
+        if (curIndex === from) curIndex = to;
+        else if (from < curIndex && to >= curIndex) curIndex -= 1;
+        else if (from > curIndex && to <= curIndex) curIndex += 1;
+        send({ type: "queue_move", from, to });
+      }
+      renderQueue();
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
@@ -1137,7 +1182,7 @@ function startRoom(code, name, color) {
       item("Make warden (host)", () => send({ type: "make_host", id: u.id }));
     }
     item("Remove from room", () => send({ type: "kick", id: u.id }), true);
-    item("Ban from room", () => { if (confirm(`Ban ${u.name} from this room? They won't be able to come back until someone unbans them.`)) send({ type: "ban", id: u.id }); }, true);
+    item("Ban from room", async () => { if (await askBox("Ban from room?", `Ban ${u.name} from this room? They won't be able to come back until someone unbans them.`, "Ban")) send({ type: "ban", id: u.id }); }, true);
     const r = anchor.getBoundingClientRect();
     userMenu.hidden = false;
     userMenu.style.top = Math.min(window.innerHeight - userMenu.offsetHeight - 8, r.bottom + 4) + "px";
@@ -1285,7 +1330,7 @@ function startRoom(code, name, color) {
   $("#openPlayback").addEventListener("change", (e) => send({ type: "settings", openPlayback: e.target.checked }));
   $("#closeRoom").onclick = () => {
     const msg = roomType === "temp" ? "Close this room for everyone? Everyone in it will be removed." : "Delete this permanent room? Everyone is removed and its playlist is wiped for good.";
-    if (confirm(msg)) send({ type: "close_room" });
+    askBox(roomType === "temp" ? "Close room?" : "Delete room?", msg, roomType === "temp" ? "Close room" : "Delete room").then((ok) => ok && send({ type: "close_room" }));
   };
   $("#anyoneShares").addEventListener("change", (e) => send({ type: "settings", anyoneShares: e.target.checked }));
   // ---- Invite / share ----

@@ -429,3 +429,8 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .off-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .off-info { color: var(--faint); font-size: 11.5px; font-weight: 400; }
 @media (max-width: 700px) { .official-btn { padding: 6px 8px; font-size: 12px; } }
+
+/* ---------- Graphical playlist drag ---------- */
+.queue-list li.shifting { transition: transform 0.18s ease; }
+.queue-list li.lifted { position: relative; z-index: 5; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--accent); background: #202020; cursor: grabbing; transition: box-shadow 0.15s; }
+.queue-list li.lifted .grip { cursor: grabbing; color: var(--text); }

@@ -100,17 +100,20 @@ const OFFICIAL_ROOMS = [
   { code: "age-of-empires", name: "Age of Empires", accent: "#e0a52b" },
   { code: "world-of-warcraft", name: "World of Warcraft", accent: "#f8b700" },
   { code: "anime", name: "Anime", accent: "#ff5fc8" },
+  { code: "entertainment", name: "Entertainment", accent: "#00d1b2" },
 ];
 async function ensureOfficialRooms(env) {
   const reg = registry(env);
-  if (await reg.flag("official-v1")) return;
+  const done = (await reg.flag("official-v1")) ? OFFICIAL_ROOMS.slice(0, 6).map((o) => o.code) : [];
   const rooms = await reg.rooms();
   for (const o of OFFICIAL_ROOMS) {
+    // Each official room is created once; if an admin deletes it later it stays deleted.
+    if (done.includes(o.code) || (await reg.flag("seeded:" + o.code))) continue;
+    await reg.setFlag("seeded:" + o.code);
     if (rooms[o.code]) continue;
     await env.ROOMS.get(env.ROOMS.idFromName(o.code)).init({ code: o.code, type: "official", name: o.name, theme: "", accent: o.accent, hostId: null });
     await reg.addRoom({ code: o.code, name: o.name, type: "official", theme: "", accent: o.accent, glow: 30, createdBy: "Video Sync", createdById: null, createdAt: Date.now() });
   }
-  await reg.setFlag("official-v1");
 }
 const slugify = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 22) || "room";
 
