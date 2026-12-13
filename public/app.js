@@ -686,6 +686,23 @@ function startRoom(code, name, color) {
   const AUDIO_RE = /\.(mp3|wav|m4a|flac|aac|opus|oga)(\?|#|$)/i;
   const fileEl = $("#filePlayer");
   let ytPlayer = null, ytReadyFlag = false, ytState = -1;
+  // "Peek": a paused YouTube video that has never played shows black, so play it muted for a moment
+  // to draw the frame, then pause at the room's position. Nothing is sent to the room meanwhile.
+  let ytPeek = null; // { at, wasMuted, timer }
+  function ytStartPeek(at) {
+    ytEndPeek(false);
+    const wasMuted = ytPlayer.isMuted();
+    ytPlayer.mute();
+    ytPeek = { at, wasMuted, timer: setTimeout(() => ytEndPeek(true), 4000) };
+    ytPlayer.seekTo(at, true);
+    ytPlayer.playVideo();
+  }
+  function ytEndPeek(pause) {
+    if (!ytPeek) return;
+    const pk = ytPeek; ytPeek = null; clearTimeout(pk.timer);
+    if (pause) { try { ytPlayer.pauseVideo(); ytPlayer.seekTo(pk.at, true); } catch {} }
+    if (!pk.wasMuted) { try { ytPlayer.unMute(); } catch {} }
+  }
 
   const ytReady = new Promise((res) => {
     if (window.YT && window.YT.Player) return res();
@@ -709,9 +726,16 @@ function startRoom(code, name, color) {
             onReady: () => {
               ytReadyFlag = true;
               ytPlayer.seekTo(start, true);
-              if (playing) ytPlayer.playVideo(); else ytPlayer.pauseVideo();
+              if (playing) ytPlayer.playVideo(); else ytStartPeek(start);
             },
-            onStateChange: (e) => { ytState = e.data; const s = YT_STATE()[e.data]; if (s) notify(YTP, s); },
+            onStateChange: (e) => {
+              ytState = e.data;
+              if (ytPeek) {
+                if (e.data === YT.PlayerState.PLAYING) { const pk = ytPeek; setTimeout(() => { if (ytPeek === pk) ytEndPeek(true); }, 150); }
+                return;
+              }
+              const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
+            },
             onError: () => { if (current === YTP) toast("That YouTube video can't be played here (the uploader may have blocked embedding)."); },
           },
         });
@@ -719,14 +743,14 @@ function startRoom(code, name, color) {
       }
       if (!ytReadyFlag) return;
       if (playing) ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start });
-      else ytPlayer.cueVideoById({ videoId: st.videoId, startSeconds: start });
+      else { ytEndPeek(false); ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start }); ytStartPeek(start); }
     },
-    status: () => (ytReadyFlag ? YT_STATE()[ytPlayer.getPlayerState()] || "idle" : "idle"),
-    time: () => (ytReadyFlag ? ytPlayer.getCurrentTime() || 0 : 0),
-    seek: (t) => { if (ytReadyFlag) ytPlayer.seekTo(t, true); },
-    play: () => { if (ytReadyFlag) ytPlayer.playVideo(); },
-    pause: () => { if (ytReadyFlag) ytPlayer.pauseVideo(); },
-    stop: () => { if (ytReadyFlag) { try { ytPlayer.stopVideo(); } catch {} } },
+    status: () => (!ytReadyFlag ? "idle" : ytPeek ? "paused" : YT_STATE()[ytPlayer.getPlayerState()] || "idle"),
+    time: () => (!ytReadyFlag ? 0 : ytPeek ? ytPeek.at : ytPlayer.getCurrentTime() || 0),
+    seek: (t) => { if (!ytReadyFlag) return; if (ytPeek) ytPeek.at = t; ytPlayer.seekTo(t, true); },
+    play: () => { if (ytReadyFlag) { ytEndPeek(false); ytPlayer.playVideo(); } },
+    pause: () => { if (ytReadyFlag && !ytPeek) ytPlayer.pauseVideo(); },
+    stop: () => { if (ytReadyFlag) { ytEndPeek(false); try { ytPlayer.stopVideo(); } catch {} } },
   };
 
   let fileWaiting = false;
