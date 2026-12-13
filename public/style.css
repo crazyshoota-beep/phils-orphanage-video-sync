@@ -461,3 +461,68 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .room-card { position: relative; }
 .room-card .edit-badge { position: absolute; right: 10px; bottom: 10px; }
 .off-item .edit-badge { width: 22px; height: 22px; font-size: 11px; }
+
+/* =====================================================================
+   Phones (Android / iPhone): one column, video on top, chat fills the rest
+   ===================================================================== */
+html, body { max-width: 100%; overflow-x: clip; }
+@media (max-width: 760px) {
+  /* Top bar: [logo .... Official rooms  avatar] / [link box] / [Playlist  Chat  ⚙] */
+  .topbar { display: flex; flex-wrap: wrap; height: auto; gap: 8px; padding: 8px 10px; }
+  .brand { order: 1; min-width: 0; }
+  .brand span.brand-name { font-size: 15px; }
+  .official-menu { order: 2; margin-left: auto !important; }
+  .official-btn { padding: 5px 8px; font-size: 12px; }
+  .account { order: 3; margin-left: 0 !important; }
+  .avatar-btn { width: 32px; height: 32px; }
+  .top-mid { order: 4; flex: 1 1 100%; max-width: none; gap: 0; }
+  .url-form { flex-wrap: nowrap; }
+  .url-form input { min-width: 0; font-size: 14px; }
+  .url-now { padding: 0 9px; font-size: 12px; white-space: nowrap; }
+  .top-right { order: 5; flex: 1 1 100%; margin-left: 0 !important; justify-content: space-between; }
+  .top-right .tab { flex: 1; justify-content: center; padding: 7px 8px; }
+  .sources { left: 0; right: 0; flex-wrap: wrap; gap: 14px 20px; padding: 14px; }
+
+  /* Room: video full width on top, buttons wrap, chat/playlist below */
+  .room { display: flex; flex-direction: column; padding: 0; gap: 0; max-width: 100%; }
+  .left { position: sticky; top: 0; z-index: 4; background: var(--bg); }
+  .player-frame { border-radius: 0; }
+  body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 10px var(--ng); }
+  .below-player { flex-direction: column; align-items: stretch; gap: 8px; margin: 0; padding: 8px 10px 10px; }
+  .titles { order: 1; }
+  .np-title { font-size: 14px; }
+  .np-controls { order: 2; flex-wrap: wrap; gap: 6px; }
+  .np-controls .ctl { flex: 1 1 auto; padding: 7px 8px; font-size: 12.5px; text-align: center; }
+  .right { padding: 0 10px 10px; }
+  .pane { height: auto; min-height: 0; max-height: none; }
+  .pane[data-body="chat"] { height: calc(100dvh - 56.25vw - 250px); min-height: 300px; }
+  .chat-log { min-height: 120px; }
+  .user-list { width: 100%; max-height: 120px; }
+  .people-head { margin: 10px 0 6px; }
+  .queue-list { max-height: none; }
+  .settings { left: 8px; right: 8px; width: auto; top: 112px; max-height: 70vh; overflow-y: auto; }
+  .share-pop { width: calc(100vw - 20px); }
+
+  /* Home + profile */
+  .landing { padding: 28px 14px 50px; }
+  .landing h1 { font-size: 28px; }
+  .tagline { font-size: 16px; margin: 16px 0 26px; }
+  .big-btn { padding: 16px 46px; font-size: 19px; }
+  .channels { margin-top: 32px; }
+  .channels-head { flex-wrap: wrap; gap: 8px; }
+  .room-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .room-card { padding: 11px 12px; }
+  .rc-tag { display: none; }
+  .profile-head { padding-top: 22px; padding-bottom: 22px; }
+  .ptabs button { padding: 12px 6px; font-size: 13px; }
+  .ptabs button.active { font-size: 13.5px; }
+  .card { padding: 16px; }
+  .my-rooms li { flex-wrap: wrap; gap: 6px 10px; padding: 12px 14px; }
+  .my-rooms .room-title { flex: 1 1 100%; }
+  .modal { padding: 12px; align-items: end; }
+  .modal-card { max-height: 88dvh; overflow-y: auto; }
+}
+@media (max-width: 380px) {
+  .room-grid { grid-template-columns: 1fr; }
+  .brand small { display: none; }
+}
