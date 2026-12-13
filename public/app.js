@@ -139,6 +139,26 @@ function setCrType(t) {
   });
 })();
 
+// ---------- Official rooms drop-down (top bar, every page) ----------
+(function officialMenu() {
+  const btn = $("#officialBtn"), list = $("#officialList");
+  async function fill() {
+    const rooms = (await fetch("/api/rooms").then((r) => r.json()).catch(() => [])).filter((r) => r.type === "official");
+    list.innerHTML = "";
+    if (!rooms.length) { list.innerHTML = "<div class='note' style='padding:10px 16px'>No official rooms yet.</div>"; return; }
+    for (const r of rooms) {
+      const a = document.createElement("a"); a.href = `/r/${r.code}`; a.className = "off-item";
+      const dot = document.createElement("span"); dot.className = "off-dot"; dot.style.background = r.accent || "var(--accent)"; dot.style.boxShadow = `0 0 8px ${r.accent || "transparent"}`;
+      const name = document.createElement("span"); name.className = "off-name"; name.textContent = r.name;
+      const info = document.createElement("span"); info.className = "off-info"; info.textContent = r.viewers ? `${r.viewers} watching` : r.nowPlaying ? "▶" : "";
+      a.append(dot, name, info);
+      list.appendChild(a);
+    }
+  }
+  btn.addEventListener("click", (e) => { e.stopPropagation(); const open = list.hidden; list.hidden = !open; if (open) fill(); });
+  document.addEventListener("click", (e) => { if (!list.hidden && !list.contains(e.target) && e.target !== btn) list.hidden = true; });
+})();
+
 // ---------- routing ----------
 const roomMatch = location.pathname.match(/^\/r\/([a-z0-9-]{3,32})\/?$/i);
 if (roomMatch) initRoom(roomMatch[1].toLowerCase());
@@ -196,10 +216,10 @@ function renderChannels() {
     a.className = "room-card " + r.type;
     if (r.type === "official" && THEMES[r.theme]) a.style.setProperty("--accent", THEMES[r.theme].accent);
     if (r.accent) { a.classList.add("neon"); setNeon(a, r.accent, r.glow || 30); }
-    if (r.accent && r.type === "official") tag.style.color = r.accent;
     const top = document.createElement("div"); top.className = "rc-top";
     const name = document.createElement("div"); name.className = "rc-name"; name.textContent = r.name;
     const tag = document.createElement("span"); tag.className = "rc-tag"; tag.textContent = r.type === "official" ? "Official" : `by ${r.createdBy}`;
+    if (r.accent && r.type === "official") tag.style.color = r.accent;
     top.append(name, tag);
     const now = document.createElement("div"); now.className = "rc-now";
     now.textContent = r.nowPlaying ? `▶ ${r.nowPlaying}` : "Nothing playing";
