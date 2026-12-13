@@ -93,10 +93,11 @@ async function rolesFor(env, uid, profile) {
 }
 // Official rooms built into the site. Placeholders for now: each has its own colour; proper
 // icons/backgrounds come later. They're created once, the first time the room list is loaded.
+// This list's order is the order they show on the home page and in the drop-down.
 const OFFICIAL_ROOMS = [
-  { code: "rocket-league", name: "Rocket League", accent: "#1e90ff" },
   { code: "youtube", name: "YouTube", accent: "#ff1e1e" },
   { code: "twitch", name: "Twitch", accent: "#9146ff" },
+  { code: "rocket-league", name: "Rocket League", accent: "#1e90ff" },
   { code: "age-of-empires", name: "Age of Empires", accent: "#e0a52b" },
   { code: "world-of-warcraft", name: "World of Warcraft", accent: "#f8b700" },
   { code: "anime", name: "Anime", accent: "#ff5fc8" },
@@ -104,7 +105,7 @@ const OFFICIAL_ROOMS = [
 ];
 async function ensureOfficialRooms(env) {
   const reg = registry(env);
-  const done = (await reg.flag("official-v1")) ? OFFICIAL_ROOMS.slice(0, 6).map((o) => o.code) : [];
+  const done = (await reg.flag("official-v1")) ? ["rocket-league", "youtube", "twitch", "age-of-empires", "world-of-warcraft", "anime"] : [];
   const rooms = await reg.rooms();
   for (const o of OFFICIAL_ROOMS) {
     // Each official room is created once; if an admin deletes it later it stays deleted.
@@ -363,7 +364,12 @@ export default {
       const list = Object.values(await registry(env).rooms());
       const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
       const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30 }));
-      out.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "official" ? -1 : 1));
+      const rank = (r) => { const i = OFFICIAL_ROOMS.findIndex((o) => o.code === r.code); return i === -1 ? 999 : i; };
+      out.sort((a, b) => {
+        if (a.type !== b.type) return a.type === "official" ? -1 : 1;
+        if (a.type === "official") return rank(a) - rank(b) || a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name);
+      });
       return json(out);
     }
     if (path === "/api/rooms" && request.method === "POST") {
