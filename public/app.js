@@ -610,17 +610,23 @@ function startRoom(code, name, color) {
   // ?debug=1 shows a log of every playback step (for tracking down phone problems).
   const DEBUG = new URLSearchParams(location.search).has("debug");
   const dbgLines = [];
+  let remoteDebug = false, dbgOut = [];
+  const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
   function dbg(t) {
-    if (!DEBUG) return;
+    if (!DEBUG && !remoteDebug) return;
     const d = new Date();
-    dbgLines.push(`${String(d.getSeconds()).padStart(2, "0")}.${String(d.getMilliseconds()).padStart(3, "0")} ${t}`);
+    const line = `${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}.${String(d.getMilliseconds()).padStart(3, "0")} ${t}`;
+    dbgOut.push(line + (isPhone ? " (phone)" : " (pc)"));
+    if (!DEBUG) return;
+    dbgLines.push(line);
     if (dbgLines.length > 40) dbgLines.shift();
     let box = document.getElementById("dbgBox");
     if (!box) { box = document.createElement("pre"); box.id = "dbgBox"; box.className = "dbg-box"; document.body.appendChild(box); box.onclick = () => box.classList.toggle("small"); }
     box.textContent = dbgLines.slice().reverse().join("\n");
   }
+  setInterval(() => { if (dbgOut.length && ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "dbg", lines: dbgOut.splice(0, 60) })); } }, 1500);
   function send(m) {
-    if (m.type !== "ping") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
+    if (m.type !== "ping" && m.type !== "dbg" && m.type !== "debug_on") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
   }
   setInterval(() => send({ type: "ping", t: Date.now() }), 15000);
@@ -635,11 +641,13 @@ function startRoom(code, name, color) {
       }
       case "welcome":
         myId = m.you;
+        if (DEBUG) send({ type: "debug_on" });
         pendingName = new URLSearchParams(location.search).get("name");
         $("#chatLog").innerHTML = "";
         (m.chat || []).forEach(addChat);
         break;
       case "state":
+        remoteDebug = !!m.debug;
         dbg(`GOT ${m.state && m.state.playing ? "PLAYING" : "paused"} @${m.state ? (+m.state.position).toFixed(1) : "-"}${m.by ? " by " + m.by + " (" + m.action + ")" : ""}`);
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";

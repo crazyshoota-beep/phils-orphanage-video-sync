@@ -412,6 +412,13 @@ export default {
       return json({ ok: true, code });
     }
 
+    // ---- playback debug log (only while a room has debug turned on) ----
+    const dl = path.match(/^\/api\/rooms\/([a-z0-9-]{3,32})\/debug$/);
+    if (dl && request.method === "GET") {
+      const text = await env.ROOMS.get(env.ROOMS.idFromName(dl[1])).getDebug();
+      return new Response(text || "(empty)", { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+    }
+
     // ---- official room images ----
     const im = path.match(/^\/api\/img\/([a-z0-9-]{3,32})\/(icon|bg)$/);
     if (im && request.method === "GET") {
@@ -888,7 +895,14 @@ export class Room extends DurableObject {
       icon: this.iconV && this.code ? `/api/img/${this.code}/icon?v=${this.iconV}` : null,
       bg: this.bgV && this.code ? `/api/img/${this.code}/bg?v=${this.bgV}` : null,
       serverTime: Date.now(),
+      debug: this.debugOn(),
     };
+  }
+  // Playback debug log (turned on by anyone opening the room with ?debug=1, lasts an hour).
+  debugOn() { return !!this.dbgAt && Date.now() - this.dbgAt < 3600e3; }
+  async getDebug() {
+    const log = this.dbgLog || (await this.ctx.storage.get("dbgLog")) || [];
+    return log.join("\n");
   }
   currentPosition() {
     const s = this.state;
@@ -1028,6 +1042,21 @@ export class Room extends DurableObject {
     if (!a.id) return; // must say hello first
 
     switch (msg.type) {
+      case "debug_on": {
+        const was = this.debugOn();
+        this.dbgAt = Date.now();
+        if (!was) { this.dbgLog = []; await this.ctx.storage.put("dbgLog", []); this.broadcast(this.snapshot()); }
+        return;
+      }
+      case "dbg": {
+        if (!this.debugOn() || !Array.isArray(msg.lines)) return;
+        if (!this.dbgLog) this.dbgLog = (await this.ctx.storage.get("dbgLog")) || [];
+        const now = new Date();
+        for (const l of msg.lines.slice(0, 60)) this.dbgLog.push(`${String(l).slice(0, 200)}  [${a.name}]`);
+        if (this.dbgLog.length > 600) this.dbgLog.splice(0, this.dbgLog.length - 600);
+        await this.ctx.storage.put("dbgLog", this.dbgLog);
+        return;
+      }
       case "chat": {
         const text = String(msg.text || "").trim().slice(0, 500);
         if (!text) return;
