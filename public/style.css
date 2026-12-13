@@ -568,3 +568,7 @@ html, body { max-width: 100%; overflow-x: clip; }
 .source.soundcloud { color: #ff7a33; font-weight: 600; }
 .source.twitch { color: #b38cff; font-weight: 700; }
 .source.direct { color: #d6d9de; }
+@media (max-width: 760px) {
+  .room-name { display: flex !important; font-size: 12px; margin-top: 1px; }
+  .room-name .room-icon { width: 14px; height: 14px; }
+}

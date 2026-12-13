@@ -920,7 +920,9 @@ function startRoom(code, name, color) {
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
-    if (!isLive(state) && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
+    // A video sitting at its end can't go any further: don't keep seeking it towards a time past the end.
+    const atEnd = st === "ended" && exp >= cur - 0.5;
+    if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       suppress();
       P.seek(exp);
       lastCur = exp;
@@ -934,7 +936,7 @@ function startRoom(code, name, color) {
   function onMediaState(st) {
     const prev = lastStatus;
     lastStatus = st;
-    if (st === "ended") { send({ type: "ended", key: mediaKey(state) }); return; }
+    if (st === "ended") { send({ type: "ended", key: mediaKey(state), position: current ? current.time() : undefined }); return; }
     if (!mediaKey(state) || suppressed() || !current) return;
     const cur = current.time();
     if (st === "playing" && !state.playing) userAction("play", cur);
@@ -962,7 +964,8 @@ function startRoom(code, name, color) {
     const advancing = st === "playing";
     if (!isLive(state) && lastCur !== null && !suppressed() && now - lastSent > 800) {
       const jump = cur - lastCur - (advancing ? dt : 0);
-      if (Math.abs(jump) > 1.5 && Math.abs(cur - expected()) > 1.5) {
+      const thr = advancing ? 1.5 : 0.5; // when paused, any slider move counts
+      if (Math.abs(jump) > thr && Math.abs(cur - expected()) > thr) {
         lastCur = cur;
         userAction("seek", cur);
         return;
@@ -1406,7 +1409,9 @@ function startRoom(code, name, color) {
   document.addEventListener("pointerdown", onFirstClick);
   $("#btnPlayPause").onclick = () => {
     if (!mediaKey(state)) return;
-    const cur = current && current.ready() ? current.time() : expected();
+    let cur = current && current.ready() ? current.time() : expected();
+    // Pressing Play on a video that has finished starts it again from the beginning.
+    if (!state.playing && current && current.ready() && current.status() === "ended") cur = 0;
     userAction(state.playing ? "pause" : "play", cur);
     applyState(true);
   };

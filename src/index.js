@@ -1047,6 +1047,7 @@ export class Room extends DurableObject {
         const pos = Number.isFinite(msg.position) ? Math.max(0, msg.position) : this.currentPosition();
         if (msg.type === "play") this.state.playing = true;
         if (msg.type === "pause") this.state.playing = false;
+        this.state.finished = false;
         this.state.position = pos;
         this.state.updatedAt = Date.now();
         await this.save("state");
@@ -1203,7 +1204,8 @@ export class Room extends DurableObject {
         } else {
           this.state.finished = true;
           this.state.playing = false;
-          this.state.position = this.currentPosition();
+          // Stop exactly where the video ended (the player's own end time), not wherever the server clock got to.
+          this.state.position = Number.isFinite(msg.position) && msg.position > 0 ? Math.min(msg.position, 86400) : this.currentPosition();
           this.state.updatedAt = Date.now();
           await this.save("state");
         }
