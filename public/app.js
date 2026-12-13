@@ -619,6 +619,11 @@ function startRoom(code, name, color) {
     toast(mode === "load" ? "Playing now." : "Added to the playlist.");
   }
   $("#addForm").addEventListener("submit", (e) => { e.preventDefault(); addVideo("queue_add"); });
+  // Drop-down with supported sites when the link box is focused
+  const sources = $("#sources");
+  $("#urlInput").addEventListener("focus", () => (sources.hidden = false));
+  $("#urlInput").addEventListener("blur", () => setTimeout(() => (sources.hidden = true), 200));
+  $("#urlInput").addEventListener("input", (e) => (sources.hidden = !!e.target.value));
   $("#playNow").onclick = () => addVideo("load");
 
   // Settings panel (name, colour, host lock)

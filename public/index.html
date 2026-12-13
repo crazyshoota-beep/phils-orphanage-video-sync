@@ -31,6 +31,12 @@
       <form id="addForm" class="url-form">
         <input id="urlInput" placeholder="Enter YouTube url here" autocomplete="off" />
         <button class="url-now" type="button" id="playNow" title="Play now instead of queueing">Play now</button>
+        <div class="sources" id="sources" hidden>
+          <a href="https://www.youtube.com" target="_blank" rel="noopener" class="source yt" data-tip="youtube.com or youtu.be links, Shorts and live streams">
+            <span class="yt-mark"><svg viewBox="0 0 24 24"><path d="M9 7.5v9l7.5-4.5z"/></svg></span>YouTube
+          </a>
+          <span class="sources-hint">Find a video, copy its link, and paste it above.</span>
+        </div>
       </form>
     </div>
     <nav class="room-only top-right" hidden>
