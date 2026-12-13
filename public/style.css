@@ -71,6 +71,7 @@ svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
   .fog, .grain, .lit-window { animation: none; }
 }
 
+.bg-photo { position: absolute; inset: 0; background: #0b0d10 url("/background.jpg") center 35% / cover no-repeat; }
 /* Simple look: the orphanage sits quietly behind everything */
 .scene { opacity: 0.55; }
 body.in-room .scene, body.in-profile .scene { opacity: 0.16; }
