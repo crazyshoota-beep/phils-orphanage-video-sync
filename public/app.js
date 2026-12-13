@@ -565,7 +565,7 @@ function startRoom(code, name, color) {
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
-  let suppressUntil = 0, lastSent = 0;
+  let suppressUntil = 0, lastSent = 0, playTries = 0;
   let lastCur = null, lastPoll = performance.now();
 
   const serverNow = () => Date.now() + clockOffset;
@@ -692,6 +692,18 @@ function startRoom(code, name, color) {
   // Phones block YouTube playing with sound unless you tap inside the YouTube player itself.
   // If a play gets blocked, fall back to muted playback and offer a "Tap to unmute" button.
   let ytPlayAt = 0, ytAutoMuted = false;
+  // Taps inside the YouTube frame can't be seen directly, but the page loses focus to the frame.
+  // We grab focus back each time so every tap shows up. Pauses only count if someone tapped the video.
+  let ytTapAt = 0;
+  window.addEventListener("blur", () => {
+    setTimeout(() => {
+      const f = document.activeElement;
+      if (f && f.tagName === "IFRAME" && f.closest && f.closest("#ytWrap")) {
+        ytTapAt = performance.now();
+        setTimeout(() => { try { if (document.activeElement === f) window.focus(); } catch {} }, 300);
+      }
+    }, 0);
+  });
   function showUnmute(on) { const b = document.getElementById("unmuteBtn"); if (b) b.hidden = !on; }
   function ytStartPeek(at) {
     ytEndPeek(false);
@@ -743,9 +755,11 @@ function startRoom(code, name, color) {
                 if (!ytAutoMuted) {
                   ytAutoMuted = true; ytPlayAt = performance.now();
                   ytPlayer.mute(); showUnmute(true); ytPlayer.playVideo();
-                } else { activated = false; $("#unlock").hidden = false; }
+                } else { $("#tapHint").hidden = false; }
                 return;
               }
+              // A pause nobody tapped for (phone stopped it, tab in background...) must not pause the room.
+              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500) return;
               if (e.data === YT.PlayerState.PLAYING) $("#unlock").hidden = true;
               const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
             },
@@ -935,7 +949,7 @@ function startRoom(code, name, color) {
   function applyState(force = false) {
     const key = mediaKey(state);
     $("#emptyPlayer").hidden = !!key;
-    $("#unlock").hidden = activated || !key;
+    $("#unlock").hidden = activated || !key || (current === YTP && !$("#tapHint").hidden);
     if (!key) {
       if (loadedId) { suppress(); if (current) current.stop(); loadedId = null; current = null; }
       showPlayer(null);
@@ -950,6 +964,7 @@ function startRoom(code, name, color) {
       loadedId = key;
       showPlayer(state.kind || "youtube");
       suppress(2500);
+      playTries = 0; $("#tapHint").hidden = true;
       P.load(state, state.playing ? exp : state.position, state.playing);
       lastCur = null;
       return;
@@ -965,7 +980,13 @@ function startRoom(code, name, color) {
       lastCur = exp;
     }
     const isPlaying = st === "playing" || st === "buffering";
-    if (state.playing && !isPlaying && (st !== "ended" || cur - exp > 1)) { suppress(); P.play(); }
+    if (state.playing && !isPlaying && (st !== "ended" || cur - exp > 1)) {
+      // Phones can refuse to start a video that wasn't tapped directly. Try a couple of times,
+      // then stop hammering it and ask for a tap on the video itself.
+      if (playTries < 2 || force) { playTries++; suppress(); P.play(); }
+      else { $("#tapHint").hidden = false; if (current === YTP) $("#unlock").hidden = true; }
+    }
+    if (isPlaying || !state.playing) { playTries = 0; $("#tapHint").hidden = true; }
     if (!state.playing && isPlaying) { suppress(); P.pause(); }
   }
 
@@ -1016,6 +1037,8 @@ function startRoom(code, name, color) {
       if (vid && vid !== state.videoId) { loadedId = null; applyState(true); return; }
     }
     if (!suppressed()) applyState();
+    const lbl = state.playing && (localPlaying() || isLive(state)) ? "Pause" : "Play";
+    if ($("#btnPlayPause").textContent !== lbl) $("#btnPlayPause").textContent = lbl;
   }, 500);
 
   // ---- UI ----
@@ -1023,7 +1046,7 @@ function startRoom(code, name, color) {
     const has = !!mediaKey(state);
     $("#npTitle").textContent = has ? state.title || mediaKey(state) : "Nothing playing";
     $("#btnPlayPause").disabled = !has || !canControl();
-    $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
+    $("#btnPlayPause").textContent = has && state.playing && (localPlaying() || isLive(state)) ? "Pause" : "Play";
     $("#btnNext").disabled = !canControl() || !(curIndex + 1 < queue.length || (settings.loopPlaylist && queue.length > 1));
     for (const [id, on] of [["#btnLoopVideo", settings.loopVideo], ["#btnLoopPlaylist", settings.loopPlaylist]]) {
       $(id).classList.toggle("on", !!on);
@@ -1462,8 +1485,16 @@ function startRoom(code, name, color) {
   setInterval(() => {
     if (ytAutoMuted && ytReadyFlag && current === YTP && !ytPeek && ytPlayer.isMuted && !ytPlayer.isMuted()) { ytAutoMuted = false; showUnmute(false); }
   }, 700);
+  function localPlaying() { if (!current || !current.ready()) return false; const st = current.status(); return st === "playing" || st === "buffering"; }
   $("#btnPlayPause").onclick = () => {
     if (!mediaKey(state)) return;
+    if (state.playing && current && !localPlaying() && !isLive(state)) {
+      // The room is playing but this screen isn't (phone blocked it): just start it here.
+      playTries = 0; activated = true; $("#unlock").hidden = true;
+      applyState(true);
+      setTimeout(() => { if (!localPlaying()) { $("#tapHint").hidden = false; if (current === YTP) $("#unlock").hidden = true; } }, 1500);
+      return;
+    }
     let cur = current && current.ready() ? current.time() : expected();
     // Pressing Play on a video that has finished starts it again from the beginning.
     if (!state.playing && current && current.ready() && current.status() === "ended") cur = 0;
