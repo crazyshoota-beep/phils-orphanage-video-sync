@@ -689,6 +689,10 @@ function startRoom(code, name, color) {
   // "Peek": a paused YouTube video that has never played shows black, so play it muted for a moment
   // to draw the frame, then pause at the room's position. Nothing is sent to the room meanwhile.
   let ytPeek = null; // { at, wasMuted, timer }
+  // Phones block YouTube playing with sound unless you tap inside the YouTube player itself.
+  // If a play gets blocked, fall back to muted playback and offer a "Tap to unmute" button.
+  let ytPlayAt = 0, ytAutoMuted = false;
+  function showUnmute(on) { const b = document.getElementById("unmuteBtn"); if (b) b.hidden = !on; }
   function ytStartPeek(at) {
     ytEndPeek(false);
     const wasMuted = ytPlayer.isMuted();
@@ -726,7 +730,7 @@ function startRoom(code, name, color) {
             onReady: () => {
               ytReadyFlag = true;
               ytPlayer.seekTo(start, true);
-              if (playing) ytPlayer.playVideo(); else ytStartPeek(start);
+              if (playing) { ytPlayAt = performance.now(); ytPlayer.playVideo(); } else ytStartPeek(start);
             },
             onStateChange: (e) => {
               ytState = e.data;
@@ -734,6 +738,15 @@ function startRoom(code, name, color) {
                 if (e.data === YT.PlayerState.PLAYING) { const pk = ytPeek; setTimeout(() => { if (ytPeek === pk) ytEndPeek(true); }, 150); }
                 return;
               }
+              if (e.data === YT.PlayerState.PAUSED && current === YTP && state && state.playing && performance.now() - ytPlayAt < 2500) {
+                // The browser stopped our play (not the user): retry muted, don't pause the room.
+                if (!ytAutoMuted) {
+                  ytAutoMuted = true; ytPlayAt = performance.now();
+                  ytPlayer.mute(); showUnmute(true); ytPlayer.playVideo();
+                } else { activated = false; $("#unlock").hidden = false; }
+                return;
+              }
+              if (e.data === YT.PlayerState.PLAYING) $("#unlock").hidden = true;
               const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
             },
             onError: () => { if (current === YTP) toast("That YouTube video can't be played here (the uploader may have blocked embedding)."); },
@@ -742,15 +755,15 @@ function startRoom(code, name, color) {
         return;
       }
       if (!ytReadyFlag) return;
-      if (playing) ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start });
+      if (playing) { ytPlayAt = performance.now(); ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start }); }
       else { ytEndPeek(false); ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start }); ytStartPeek(start); }
     },
     status: () => (!ytReadyFlag ? "idle" : ytPeek ? "paused" : YT_STATE()[ytPlayer.getPlayerState()] || "idle"),
     time: () => (!ytReadyFlag ? 0 : ytPeek ? ytPeek.at : ytPlayer.getCurrentTime() || 0),
     seek: (t) => { if (!ytReadyFlag) return; if (ytPeek) ytPeek.at = t; ytPlayer.seekTo(t, true); },
-    play: () => { if (ytReadyFlag) { ytEndPeek(false); ytPlayer.playVideo(); } },
+    play: () => { if (ytReadyFlag) { ytEndPeek(false); ytPlayAt = performance.now(); ytPlayer.playVideo(); } },
     pause: () => { if (ytReadyFlag && !ytPeek) ytPlayer.pauseVideo(); },
-    stop: () => { if (ytReadyFlag) { ytEndPeek(false); try { ytPlayer.stopVideo(); } catch {} } },
+    stop: () => { showUnmute(false); if (ytReadyFlag) { ytEndPeek(false); try { ytPlayer.stopVideo(); } catch {} } },
   };
 
   let fileWaiting = false;
@@ -1431,6 +1444,24 @@ function startRoom(code, name, color) {
   activated = !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
   const onFirstClick = () => { activated = true; $("#unlock").hidden = true; applyState(true); document.removeEventListener("pointerdown", onFirstClick); };
   document.addEventListener("pointerdown", onFirstClick);
+  $("#unlock").onclick = () => { activated = true; $("#unlock").hidden = true; applyState(true); };
+  $("#unmuteBtn").onclick = (e) => {
+    e.stopPropagation();
+    if (!ytReadyFlag) return;
+    ytAutoMuted = false; showUnmute(false);
+    ytPlayer.unMute();
+    if (state.playing) ytPlayer.playVideo();
+    setTimeout(() => {
+      // Still blocked? Go back to muted and point at YouTube's own speaker button.
+      if (state.playing && current === YTP && ytPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
+        ytAutoMuted = true; ytPlayAt = performance.now(); ytPlayer.mute(); ytPlayer.playVideo(); showUnmute(true);
+        toast("Your phone blocked the sound. Tap the speaker icon inside the video instead.");
+      }
+    }, 900);
+  };
+  setInterval(() => {
+    if (ytAutoMuted && ytReadyFlag && current === YTP && !ytPeek && ytPlayer.isMuted && !ytPlayer.isMuted()) { ytAutoMuted = false; showUnmute(false); }
+  }, 700);
   $("#btnPlayPause").onclick = () => {
     if (!mediaKey(state)) return;
     let cur = current && current.ready() ? current.time() : expected();

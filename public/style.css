@@ -572,3 +572,4 @@ html, body { max-width: 100%; overflow-x: clip; }
   .room-name { display: flex !important; font-size: 12px; margin-top: 1px; }
   .room-name .room-icon { width: 14px; height: 14px; }
 }
+.unmute-btn { position: absolute; left: 10px; top: 10px; z-index: 3; background: rgba(0,0,0,0.75); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 18px; padding: 7px 13px; font-size: 13px; font-weight: 500; cursor: pointer; }
