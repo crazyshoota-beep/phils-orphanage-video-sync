@@ -112,7 +112,7 @@ body.in-room .fog, body.in-room .grain { display: none; }
   font: 300 21px var(--body); cursor: pointer; transition: background 0.15s, transform 0.15s;
 }
 .big-btn:hover { background: #000; transform: translateY(-1px); }
-.join { margin-top: 26px; display: flex; background: rgba(42, 42, 42, 0.85); border-radius: 4px; overflow: hidden; width: min(300px, 90vw); }
+.join { margin-top: 26px; display: flex; background: rgba(42, 42, 42, 0.85); border-radius: 4px; overflow: hidden; width: min(380px, 90vw); }
 .join input { flex: 1; min-width: 0; background: none; border: 0; padding: 9px 12px; outline: none; font-size: 13px; }
 .join input::placeholder { color: var(--faint); }
 .join button { background: none; border: 0; border-left: 1px solid #3a3a3a; padding: 0 14px; color: var(--dim); cursor: pointer; font-size: 13px; }
