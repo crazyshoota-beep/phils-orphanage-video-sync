@@ -488,6 +488,12 @@ async function loadRooms() {
     meta.textContent = r.alive ? `${typeLabel[r.type] || "Room"} · ${timeAgo(r.lastVisited)}` : `closed · you were there ${when}`;
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
     x.hidden = mineCodes.has(r.code) && r.alive;
+    if (mineCodes.has(r.code) && r.alive) {
+      const ed = document.createElement("a"); ed.className = "ctl edit-link"; ed.href = `/r/${r.code}?edit=1`; ed.textContent = "✎ Edit";
+      li.append(title, meta, ed, x);
+      ul.appendChild(li);
+      continue;
+    }
     x.onclick = async () => { await fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forget: r.code }) }); loadRooms(); };
     li.append(title, meta, x);
     ul.appendChild(li);
@@ -1137,9 +1143,20 @@ function startRoom(code, name, color) {
     $("#neonGlow").disabled = !roomAccent;
   }
 
+  // Edit room box (name, neon colour, brightness)
+  $("#btnEdit").onclick = () => { $("#editModal").hidden = false; renderNeon(); $("#roomNameInput").value = roomName; };
+  const closeEdit = () => { if (document.activeElement === $("#roomNameInput")) $("#roomNameInput").blur(); $("#editModal").hidden = true; };
+  $("#editDone").onclick = closeEdit;
+  $("#editModal").addEventListener("click", (e) => { if (e.target.id === "editModal") closeEdit(); });
+
   let savedName = null;
   function renderRoomName() {
     renderNeon();
+    $("#btnEdit").hidden = !isTop();
+    if (isTop() && new URLSearchParams(location.search).get("edit") === "1") {
+      history.replaceState(null, "", location.pathname);
+      $("#btnEdit").click();
+    }
     if (roomName && roomName !== savedName) {
       savedName = roomName;
       fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seen: code, name: roomName }) }).catch(() => {});

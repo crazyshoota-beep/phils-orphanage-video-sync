@@ -434,3 +434,6 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .queue-list li.shifting { transition: transform 0.18s ease; }
 .queue-list li.lifted { position: relative; z-index: 5; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--accent); background: #202020; cursor: grabbing; transition: box-shadow 0.15s; }
 .queue-list li.lifted .grip { cursor: grabbing; color: var(--text); }
+.edit-card { gap: 16px; }
+.edit-card .note { margin: 0; font-size: 12px; }
+.edit-link { text-decoration: none; color: var(--text); font-size: 12.5px; }

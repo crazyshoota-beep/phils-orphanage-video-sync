@@ -195,6 +195,7 @@
           <button class="ctl toggle-ctl" id="btnLoopVideo" title="Replay this video when it ends">⟲ Loop video</button>
           <button class="ctl" id="btnResync" title="Snap back to the room's position">Resync</button>
           <button class="ctl" id="btnPip" title="Pop the video out into a floating window" hidden>⧉ PiP</button>
+          <button class="ctl" id="btnEdit" title="Edit this room" hidden>✎ Edit room</button>
           <button class="ctl" id="btnLeave" title="Leave this room">Leave</button>
           <button class="ctl share-ctl" id="copyLink" hidden title="Share this room">
             <svg viewBox="0 0 24 24"><path d="M18 16.1c-.8 0-1.4.3-2 .8l-7.1-4.2c.1-.2.1-.5.1-.7s0-.5-.1-.7L16 7.2c.5.5 1.2.8 2 .8 1.7 0 3-1.3 3-3s-1.3-3-3-3-3 1.3-3 3c0 .2 0 .5.1.7L8 9.8C7.5 9.3 6.8 9 6 9c-1.7 0-3 1.3-3 3s1.3 3 3 3c.8 0 1.5-.3 2-.8l7.1 4.2c-.1.2-.1.4-.1.6 0 1.6 1.3 2.9 2.9 2.9s2.9-1.3 2.9-2.9-1.2-2.9-2.8-2.9z"/></svg>Share room
@@ -223,14 +224,8 @@
     </aside>
 
     <div id="settings" class="settings" hidden>
-      <label id="roomNameWrap">Room name<input id="roomNameInput" maxlength="40" placeholder="Give this room a name" autocomplete="off" /></label>
       <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
       <div class="swatches" id="swatches"></div>
-      <div id="neonSettings" class="edit-room" hidden>
-        <div class="ban-title">Edit room · neon border</div>
-        <div class="swatches" id="roomNeon"></div>
-        <label class="range-row">Brightness <input type="range" id="neonGlow" min="5" max="100" step="5" value="30" /> <span id="neonGlowVal">30%</span></label>
-      </div>
       <div id="roomSettings">
         <div class="ban-title">Room settings</div>
         <label class="check"><input type="checkbox" id="openPlayback" /> Anyone can control playback</label>
@@ -291,6 +286,21 @@
         <button type="submit" class="btn-solid">Create</button>
       </div>
     </form>
+  </div>
+
+  <!-- ======= Edit room ======= -->
+  <div id="editModal" class="modal" hidden>
+    <div class="modal-card edit-card">
+      <h2>Edit room</h2>
+      <label class="field-label" id="roomNameWrap">Room name<input id="roomNameInput" maxlength="40" placeholder="Give this room a name" autocomplete="off" /></label>
+      <div id="neonSettings" class="edit-room" hidden>
+        <div class="field-label">Neon border</div>
+        <div class="swatches" id="roomNeon"></div>
+        <label class="range-row">Brightness <input type="range" id="neonGlow" min="5" max="100" step="5" value="30" /> <span id="neonGlowVal">30%</span></label>
+      </div>
+      <p class="note">Changes save straight away and everyone in the room sees them.</p>
+      <div class="modal-actions"><button type="button" class="btn-solid" id="editDone">Done</button></div>
+    </div>
   </div>
 
   <!-- ======= General confirm box (replaces browser pop-ups) ======= -->
