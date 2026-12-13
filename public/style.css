@@ -265,3 +265,5 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .removed-card p { font: 300 22px var(--body); margin: 0; }
 .removed-actions { display: flex; gap: 10px; }
 .removed-actions a { text-decoration: none; color: var(--text); }
+.my-rooms a .code { color: var(--faint); font-weight: 400; font-size: 12px; margin-left: 10px; }
+.settings input:disabled { opacity: 0.6; }

@@ -236,7 +236,9 @@ async function loadRooms() {
   $("#noRooms").hidden = rooms.length > 0;
   for (const r of rooms) {
     const li = document.createElement("li");
-    const a = document.createElement("a"); a.href = `/r/${r.code}`; a.textContent = r.code;
+    const a = document.createElement("a"); a.href = `/r/${r.code}`;
+    a.textContent = r.name || r.code;
+    if (r.name) { const c = document.createElement("span"); c.className = "code"; c.textContent = r.code; a.append(c); }
     const when = document.createElement("span"); when.className = "when"; when.textContent = timeAgo(r.lastVisited);
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
     x.onclick = async () => { await fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forget: r.code }) }); loadRooms(); };
@@ -258,7 +260,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "";
   let state = null, queue = [], hostId = null, settings = { hostOnly: false }, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let player = null, playerReady = false, loadedId = null;
@@ -321,6 +323,7 @@ function startRoom(code, name, color) {
         break;
       case "state":
         state = m.state; queue = m.queue; hostId = m.hostId; settings = m.settings;
+        roomName = m.roomName || "";
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
         applyState(true);
@@ -506,9 +509,21 @@ function startRoom(code, name, color) {
       x.onclick = () => send({ type: "unban", id: b.id });
       li.append(n, x); bl.appendChild(li);
     }
+    renderRoomName();
     renderNowPlaying();
     renderQueue();
   }
+
+  function renderRoomName() {
+    $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : code;
+    document.title = `${roomName || code} · Phils Orphanage Video Sync`;
+    const input = $("#roomNameInput");
+    if (document.activeElement !== input) input.value = roomName;
+    input.disabled = !isStaff();
+    input.placeholder = isStaff() ? "Give this room a name" : "Only the warden or mods can rename";
+  }
+  $("#roomNameInput").addEventListener("change", (e) => send({ type: "rename_room", name: e.target.value }));
+  $("#roomNameInput").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
 
   function canModerate(u) {
     if (!myId || u.id === myId || u.id === ownerId || u.id === hostId) return false;

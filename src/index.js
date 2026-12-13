@@ -113,7 +113,9 @@ export default {
         const body = await request.json().catch(() => ({}));
         if (body.forget) await user.forget(String(body.forget));
       }
-      return json(await user.listRooms());
+      const rooms = await user.listRooms();
+      const names = await Promise.all(rooms.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getName().catch(() => "")));
+      return json(rooms.map((r, i) => ({ ...r, name: names[i] || "" })));
     }
     if (path === "/api/register" && request.method === "POST") {
       const uid = await readSession(env, request);
@@ -318,6 +320,7 @@ export class Room extends DurableObject {
       this.ownerId = (await this.ctx.storage.get("ownerId")) || null; // whoever opened the room first
       this.mods = (await this.ctx.storage.get("mods")) || [];
       this.bans = (await this.ctx.storage.get("bans")) || {};
+      this.roomName = (await this.ctx.storage.get("roomName")) || "";
     });
   }
 
@@ -351,6 +354,10 @@ export class Room extends DurableObject {
       if (a && a.id && !a.kicked && !seen.has(a.id)) seen.set(a.id, { id: a.id, name: a.name, color: a.color, avatar: a.avatar, joinedAt: a.joinedAt, role: this.roleOf(a.id) });
     }
     return [...seen.values()].sort((x, y) => x.joinedAt - y.joinedAt);
+  }
+  // Called by the Worker (RPC) to show room names in "My Rooms".
+  async getName() {
+    return this.roomName;
   }
   roleOf(id) {
     if (id === this.hostId) return "warden";
@@ -388,6 +395,7 @@ export class Room extends DurableObject {
       queue: this.queue,
       hostId: this.hostId,
       settings: this.settings,
+      roomName: this.roomName,
       serverTime: Date.now(),
     };
   }
@@ -633,6 +641,17 @@ export class Room extends DurableObject {
           this.system(`${a.name} removed ${targetName} from the room.`);
         }
         this.pushUsers();
+        return;
+      }
+
+      case "rename_room": {
+        if (!this.isStaff(a.id)) return;
+        const name = String(msg.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+        if (name === this.roomName) return;
+        this.roomName = name;
+        await this.ctx.storage.put("roomName", name);
+        this.system(name ? `${a.name} named the room “${name}”.` : `${a.name} cleared the room name.`);
+        this.broadcast(this.snapshot());
         return;
       }
 
