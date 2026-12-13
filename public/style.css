@@ -556,3 +556,15 @@ html, body { max-width: 100%; overflow-x: clip; }
   body.in-room .chat-log { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); padding-top: 10px; }
   .warden-notice { font-size: 11.5px; line-height: 1.35; }
 }
+/* Source badges in the link drop-down */
+.src-mark { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; }
+.src-mark svg { width: 16px; height: 16px; fill: #fff; }
+.src-mark.vm { background: #1ab7ea; }
+.src-mark.sc { background: #ff5500; }
+.src-mark.sc svg { width: 18px; height: 18px; }
+.src-mark.tw { background: #9146ff; }
+.src-mark.dl { background: #3a3f47; }
+.source.vimeo { color: #5fd0f5; font-style: italic; font-weight: 700; letter-spacing: -0.5px; font-size: 16px; }
+.source.soundcloud { color: #ff7a33; font-weight: 600; }
+.source.twitch { color: #b38cff; font-weight: 700; }
+.source.direct { color: #d6d9de; }
