@@ -84,7 +84,9 @@ body.in-room .fog, body.in-room .grain { display: none; }
 }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); white-space: nowrap; }
 .brand img { width: 30px; height: 30px; border-radius: 6px; object-fit: cover; filter: sepia(0.35) brightness(0.9); }
-.brand span { font: 17px var(--title); letter-spacing: 0.5px; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.05; }
+.brand-name { font: 17px var(--title); letter-spacing: 0.5px; }
+.brand small { font: 300 9px var(--body); letter-spacing: 3px; text-transform: uppercase; color: var(--dim); margin-top: 3px; padding-left: 1px; }
 .brand i { font-style: normal; color: var(--accent); font-size: 11px; vertical-align: 2px; margin: 0 2px; }
 .top-mid { display: flex; align-items: center; gap: 10px; flex: 1; max-width: 560px; }
 .top-right { display: flex; align-items: center; gap: 6px; margin-left: auto; }
