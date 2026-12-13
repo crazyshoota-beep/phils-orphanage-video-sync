@@ -218,6 +218,25 @@ export default {
     }
 
     if (path.startsWith("/api/")) return new Response("Not found", { status: 404 });
+
+    // Room links: give link previews (Discord, Messenger...) the room's name and full address.
+    const rm = path.match(/^\/r\/([a-z0-9-]{3,32})\/?$/i);
+    if (rm && request.method === "GET") {
+      const code = rm[1].toLowerCase();
+      const page = await env.ASSETS.fetch(new Request(new URL("/", url), request));
+      const name = await env.ROOMS.get(env.ROOMS.idFromName(code)).getName().catch(() => "");
+      const title = name ? `${name} · Phils Orphanage` : `Room ${code} · Phils Orphanage`;
+      const desc = "Join me to watch YouTube together, in sync.";
+      const set = (v) => ({ element(el) { el.setAttribute("content", v); } });
+      return new HTMLRewriter()
+        .on("title", { element(el) { el.setInnerContent(title); } })
+        .on('meta[property="og:title"]', set(title))
+        .on('meta[property="og:description"]', set(desc))
+        .on('meta[name="description"]', set(desc))
+        .on('meta[property="og:image"]', set(`${url.origin}/logo.png`))
+        .on("head", { element(el) { el.append(`<meta property="og:url" content="${url.origin}/r/${code}" />`, { html: true }); } })
+        .transform(page);
+    }
     return env.ASSETS.fetch(request);
   },
 };
@@ -598,9 +617,15 @@ export class Room extends DurableObject {
 
       case "settings": {
         if (a.id !== this.hostId && a.id !== this.ownerId) return;
-        this.settings.hostOnly = !!msg.hostOnly;
+        if ("hostOnly" in msg) {
+          this.settings.hostOnly = !!msg.hostOnly;
+          this.system(this.settings.hostOnly ? "Only the warden and mods can control playback now." : "Everyone can control playback now.");
+        }
+        if ("anyoneShares" in msg) {
+          this.settings.anyoneShares = !!msg.anyoneShares;
+          this.system(this.settings.anyoneShares ? "Everyone can share this room now." : "Only the warden and mods can share this room now.");
+        }
         await this.save("settings");
-        this.system(this.settings.hostOnly ? "Only the warden can control playback now." : "Everyone can control playback now.");
         this.broadcast(this.snapshot());
         return;
       }

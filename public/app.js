@@ -255,7 +255,7 @@ function timeAgo(t) {
 }
 
 function startRoom(code, name, color) {
-  $("#roomCode").textContent = code;
+  $("#roomCode").textContent = `Room ${code}`;
   document.title = `${code} · Phils Orphanage Video Sync`;
 
   // ---- state ----
@@ -497,6 +497,12 @@ function startRoom(code, name, color) {
     // settings panel bits
     $("#hostOnly").checked = !!settings.hostOnly;
     $("#hostOnly").disabled = !isTop();
+    $("#anyoneShares").checked = !!settings.anyoneShares;
+    $("#anyoneShares").disabled = !isTop();
+    const canShare = isStaff() || !!settings.anyoneShares;
+    $("#copyLink").hidden = !canShare;
+    $("#emptyInvite").hidden = !canShare;
+    if (!canShare) $("#sharePop").hidden = true;
     $("#hostHint").textContent = isTop() ? "You're the warden of this room." : myRole() === "mod" ? "You're a moderator here." : "Only the warden can change this.";
     const bl = $("#banList");
     bl.innerHTML = "";
@@ -515,7 +521,7 @@ function startRoom(code, name, color) {
   }
 
   function renderRoomName() {
-    $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : code;
+    $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : `Room ${code}`;
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
     const input = $("#roomNameInput");
     if (document.activeElement !== input) input.value = roomName;
@@ -658,13 +664,14 @@ function startRoom(code, name, color) {
     $("#chatInput").value = "";
   });
   $("#hostOnly").addEventListener("change", (e) => send({ type: "settings", hostOnly: e.target.checked }));
+  $("#anyoneShares").addEventListener("change", (e) => send({ type: "settings", anyoneShares: e.target.checked }));
   // ---- Invite / share ----
   const sharePop = $("#sharePop");
   const link = `${location.origin}/r/${code}`;
   const openShare = (e) => {
     e.stopPropagation();
     $("#shareLink").value = link;
-    $("#shareRoomName").textContent = roomName || code;
+    $("#shareRoomName").textContent = roomName ? `“${roomName}”` : `room ${code}`;
     $("#shareNative").hidden = !navigator.share;
     sharePop.hidden = !sharePop.hidden;
     if (!sharePop.hidden) $("#shareLink").select();
@@ -680,7 +687,8 @@ function startRoom(code, name, color) {
     setTimeout(() => ($("#shareCopy").textContent = "Copy"), 1500);
   };
   $("#shareNative").onclick = () => {
-    navigator.share({ title: roomName || "Phils Orphanage Video Sync", text: `Come watch with me${roomName ? ` in "${roomName}"` : ""}!`, url: link }).catch(() => {});
+    // Put the link inside the text: some apps ignore a separate url field.
+    navigator.share({ title: roomName || "Phils Orphanage Video Sync", text: `Come watch with me${roomName ? ` in "${roomName}"` : ""}: ${link}` }).catch(() => {});
   };
   document.querySelectorAll(".tab").forEach((t) =>
     t.addEventListener("click", () => {

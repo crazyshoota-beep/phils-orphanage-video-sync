@@ -275,7 +275,7 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .empty-player > div { display: grid; justify-items: center; gap: 18px; }
 .empty-invite { font: 400 14px var(--body); background: #1c1c1c; border: 0; border-radius: 20px; padding: 9px 22px; color: var(--text); cursor: pointer; }
 .empty-invite:hover { background: #2a2a2a; }
-.share-pop { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(440px, 94vw); z-index: 9; background: #111; border-radius: 6px; padding: 16px; display: grid; gap: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
+.share-pop { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(440px, 94vw); z-index: 9; background: #111; border-radius: 6px; padding: 16px; display: grid; gap: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); }
 .share-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-row { display: flex; gap: 8px; }
 .share-row input { flex: 1; min-width: 0; background: var(--field); border: 0; border-radius: 4px; padding: 9px 10px; font-size: 13px; outline: none; }
@@ -283,3 +283,6 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .share-native { background: #2a2a2a; border: 0; border-radius: 4px; padding: 9px; cursor: pointer; font-weight: 500; }
 .share-native:hover { background: #333; }
 .share-pop .hint { margin: 0; }
+.share-ctl { display: inline-flex; align-items: center; gap: 6px; background: var(--accent); color: #fff; }
+.share-ctl:hover:not(:disabled) { background: var(--accent-hi); }
+.share-ctl svg { width: 14px; height: 14px; }

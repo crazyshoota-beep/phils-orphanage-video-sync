@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Phils Orphanage Video Sync</title>
   <meta name="description" content="Watch YouTube together, in sync, at Phil's Orphanage." />
+  <meta property="og:site_name" content="Phils Orphanage Video Sync" />
+  <meta property="og:title" content="Phils Orphanage Video Sync" />
+  <meta property="og:description" content="Watch YouTube together, in sync, at Phil's Orphanage." />
+  <meta property="og:image" content="/logo.png" />
+  <meta name="theme-color" content="#b4432b" />
   <link rel="icon" href="/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -166,9 +171,6 @@
   <header class="topbar">
     <a href="/" class="brand" title="Home"><img src="/logo.png" alt="" /><span>Phils <i>&#9654;</i> Orphanage</span></a>
     <div class="room-only top-mid" hidden>
-      <button class="invite-btn" id="copyLink" title="Invite friends">
-        <svg viewBox="0 0 24 24"><path d="M15 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2zm9 4c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z"/></svg>Invite
-      </button>
       <form id="addForm" class="url-form">
         <input id="urlInput" placeholder="Enter YouTube url here" autocomplete="off" />
         <button class="url-now" type="button" id="playNow" title="Play now instead of queueing">Play now</button>
@@ -256,18 +258,21 @@
     <section class="left">
       <div class="player-frame">
         <div id="player"></div>
-        <div id="emptyPlayer" class="empty-player"><div>No Video<button class="empty-invite" id="emptyInvite">Invite friends</button></div></div>
+        <div id="emptyPlayer" class="empty-player"><div>No Video<button class="empty-invite" id="emptyInvite" hidden>Share room</button></div></div>
         <button id="unlock" class="unlock" hidden>Click to join the show</button>
       </div>
       <div class="below-player">
         <div class="titles">
           <div class="np-title" id="npTitle">Nothing playing</div>
-          <div class="room-name">Room <span id="roomCode"></span></div>
+          <div class="room-name"><span id="roomCode"></span></div>
         </div>
         <div class="np-controls">
           <button class="ctl" id="btnPlayPause" disabled>Play</button>
           <button class="ctl" id="btnNext" disabled>Skip</button>
           <button class="ctl" id="btnResync" title="Snap back to the room's position">Resync</button>
+          <button class="ctl share-ctl" id="copyLink" hidden title="Share this room">
+            <svg viewBox="0 0 24 24"><path d="M18 16.1c-.8 0-1.4.3-2 .8l-7.1-4.2c.1-.2.1-.5.1-.7s0-.5-.1-.7L16 7.2c.5.5 1.2.8 2 .8 1.7 0 3-1.3 3-3s-1.3-3-3-3-3 1.3-3 3c0 .2 0 .5.1.7L8 9.8C7.5 9.3 6.8 9 6 9c-1.7 0-3 1.3-3 3s1.3 3 3 3c.8 0 1.5-.3 2-.8l7.1 4.2c-.1.2-.1.4-.1.6 0 1.6 1.3 2.9 2.9 2.9s2.9-1.3 2.9-2.9-1.2-2.9-2.8-2.9z"/></svg>Share room
+          </button>
         </div>
       </div>
     </section>
@@ -292,6 +297,7 @@
       <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
       <div class="swatches" id="swatches"></div>
       <label class="check"><input type="checkbox" id="hostOnly" /> Only the warden (host) controls playback</label>
+      <label class="check"><input type="checkbox" id="anyoneShares" /> Anyone can share this room</label>
       <p class="hint" id="hostHint"></p>
       <div id="banSection" hidden>
         <div class="ban-title">Banned</div>
@@ -302,12 +308,12 @@
     <div id="toast" class="toast" hidden></div>
     <div id="userMenu" class="user-menu" hidden></div>
     <div id="sharePop" class="share-pop" hidden>
-      <div class="share-title">Invite friends to <span id="shareRoomName"></span></div>
+      <div class="share-title">Share <span id="shareRoomName"></span></div>
       <div class="share-row">
         <input id="shareLink" readonly />
         <button class="btn-solid" id="shareCopy">Copy</button>
       </div>
-      <button class="share-native" id="shareNative" hidden>Share…</button>
+      <button class="share-native" id="shareNative" hidden>Send to an app…</button>
       <p class="hint">Anyone with this link can join the room.</p>
     </div>
     <div id="removed" class="removed" hidden>
