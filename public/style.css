@@ -331,3 +331,6 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .queue-list li.dragging { opacity: 0.5; }
 .queue-list li.drop-above { box-shadow: inset 0 2px 0 #4f8fe8; }
 .queue-list li.drop-below { box-shadow: inset 0 -2px 0 #4f8fe8; }
+.toggle-ctl.on { background: #2a1a14; color: var(--accent-hi); box-shadow: inset 0 0 0 1px var(--accent); }
+.pl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.pl-summary { color: var(--faint); font-size: 12.5px; }

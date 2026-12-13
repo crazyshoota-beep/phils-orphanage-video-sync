@@ -500,6 +500,7 @@ export class Room extends DurableObject {
       url: item.url || null,
       ref: item.ref || null,
       title: item.title || null,
+      finished: false,
       playing: true,
       position: 0,
       updatedAt: Date.now(),
@@ -624,7 +625,7 @@ export class Room extends DurableObject {
         }
         const title = item.title;
         this.queue.push(item);
-        if (msg.type === "load" || !this.mediaKey()) {
+        if (msg.type === "load" || !this.mediaKey() || this.state.finished) {
           this.index = this.queue.length - 1;
           await this.setVideo(item);
           this.system(`${a.name} put on “${title}”.`);
@@ -644,6 +645,21 @@ export class Room extends DurableObject {
         // Keep "what's next" pointing at the right video.
         if (i <= this.index) this.index -= 1;
         await this.save("queue", "index");
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "loop": {
+        if (!this.canControl(a)) return;
+        if ("video" in msg) {
+          this.settings.loopVideo = !!msg.video;
+          this.system(this.settings.loopVideo ? `${a.name} turned on Loop video.` : `${a.name} turned off Loop video.`);
+        }
+        if ("playlist" in msg) {
+          this.settings.loopPlaylist = !!msg.playlist;
+          this.system(this.settings.loopPlaylist ? `${a.name} turned on Loop playlist.` : `${a.name} turned off Loop playlist.`);
+        }
+        await this.save("settings");
         this.broadcast(this.snapshot());
         return;
       }
@@ -684,12 +700,25 @@ export class Room extends DurableObject {
         if (msg.type === "next" && !this.canControl(a)) return;
         if (msg.type === "ended" && (msg.key || msg.videoId) !== this.mediaKey()) return;
         if (msg.type === "ended" && !this.state.playing) return;
-        const item = this.queue[this.index + 1];
+        // Ignore late "ended" reports right after a video (re)started.
+        if (msg.type === "ended" && this.currentPosition() < 3) return;
+        if (msg.type === "ended" && this.settings.loopVideo) {
+          this.state.position = 0;
+          this.state.playing = true;
+          this.state.updatedAt = Date.now();
+          await this.save("state");
+          this.broadcast(this.snapshot());
+          return;
+        }
+        let nextIndex = this.index + 1;
+        if (nextIndex >= this.queue.length && this.settings.loopPlaylist && this.queue.length) nextIndex = 0;
+        const item = this.queue[nextIndex];
         if (item) {
-          this.index += 1;
+          this.index = nextIndex;
           await this.setVideo(item);
           await this.save("index");
         } else {
+          this.state.finished = true;
           this.state.playing = false;
           this.state.position = this.currentPosition();
           this.state.updatedAt = Date.now();

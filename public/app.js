@@ -606,7 +606,7 @@ function startRoom(code, name, color) {
       lastCur = exp;
     }
     const isPlaying = st === "playing" || st === "buffering";
-    if (state.playing && !isPlaying && st !== "ended") { suppress(); P.play(); }
+    if (state.playing && !isPlaying && (st !== "ended" || cur - exp > 1)) { suppress(); P.play(); }
     if (!state.playing && isPlaying) { suppress(); P.pause(); }
   }
 
@@ -664,7 +664,12 @@ function startRoom(code, name, color) {
     $("#npTitle").textContent = has ? state.title || mediaKey(state) : "Nothing playing";
     $("#btnPlayPause").disabled = !has || !canControl();
     $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
-    $("#btnNext").disabled = curIndex + 1 >= queue.length || !canControl();
+    $("#btnNext").disabled = !canControl() || !(curIndex + 1 < queue.length || (settings.loopPlaylist && queue.length > 1));
+    for (const [id, on] of [["#btnLoopVideo", settings.loopVideo], ["#btnLoopPlaylist", settings.loopPlaylist]]) {
+      $(id).classList.toggle("on", !!on);
+      $(id).disabled = !canControl();
+    }
+    $("#plSummary").textContent = queue.length ? `${queue.length} video${queue.length === 1 ? "" : "s"}${state && state.finished ? " · finished" : ""}` : "";
     $("#playNow").disabled = !canEdit();
     $("#addToList").disabled = !canEdit();
     $("#urlInput").disabled = !canEdit();
@@ -956,6 +961,8 @@ function startRoom(code, name, color) {
   };
   $("#btnNext").onclick = () => send({ type: "next" });
   $("#btnResync").onclick = () => applyState(true);
+  $("#btnLoopVideo").onclick = () => send({ type: "loop", video: !settings.loopVideo });
+  $("#btnLoopPlaylist").onclick = () => send({ type: "loop", playlist: !settings.loopPlaylist });
   $("#chatForm").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("#chatInput").value.trim();
