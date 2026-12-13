@@ -507,7 +507,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "", roomGlow = 30;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "", roomGlow = 30, makersCanAdd = false;
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -519,7 +519,8 @@ function startRoom(code, name, color) {
   const isTop = () => !!myId && (myId === hostId || myRole() === "admin"); // the warden, or a site admin
   const isStaff = () => isTop() || myRole() === "mod";
   const canControl = () => !!settings.openPlayback || isStaff() || myRole() === "temp"; // play, pause, scrub, pick from playlist
-  const canEdit = () => !!settings.openPlayback || isStaff(); // add or remove playlist videos
+  const canEdit = () => (roomType === "official" ? isTop() : !!settings.openPlayback || isStaff()); // add, remove, reorder
+  const canAdd = () => canEdit() || (makersCanAdd && !!me && !!me.isMaker); // approved people can add in Entertainment
   const suppress = (ms = 1200) => { suppressUntil = performance.now() + ms; };
   const suppressed = () => performance.now() < suppressUntil;
   const expected = () => {
@@ -574,6 +575,7 @@ function startRoom(code, name, color) {
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
         roomType = m.roomType || "temp";
+        makersCanAdd = !!m.makersCanAdd;
         setNeon(document.body, m.accent || "", m.glow || 30);
         document.body.classList.toggle("room-neon", !!m.accent);
         roomAccent = m.accent || "";
@@ -932,9 +934,9 @@ function startRoom(code, name, color) {
     }
     $("#plSummary").textContent = queue.length ? `${queue.length} video${queue.length === 1 ? "" : "s"}${state && state.finished ? " · finished" : ""}` : "";
     $("#playNow").disabled = !canEdit();
-    $("#addToList").disabled = !canEdit();
-    $("#urlInput").disabled = !canEdit();
-    $("#urlInput").placeholder = canEdit() ? "Enter media url here" : "Only the warden and mods can add videos";
+    $("#addToList").disabled = !canAdd();
+    $("#urlInput").disabled = !canAdd();
+    $("#urlInput").placeholder = canAdd() ? "Enter media url here" : roomType === "official" ? "Only admins can add videos here" : "Only the warden and mods can add videos";
     fileEl.controls = canControl();
     // PiP works for direct video files (not audio, and not YouTube/Vimeo/Twitch embeds)
     $("#btnPip").hidden = !(state && state.kind === "file" && !AUDIO_RE.test(state.url || "") && document.pictureInPictureEnabled);
@@ -974,7 +976,7 @@ function startRoom(code, name, color) {
         p.onclick = () => send({ type: "queue_play", index: i });
         acts.append(p);
       }
-      if (canEdit()) {
+      if (canEdit() || (makersCanAdd && me && me.isMaker && item.addedById === myId)) {
         const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove from playlist";
         x.onclick = async () => { if (await askBox("Remove video?", `Remove “${item.title}” from the playlist?`, "Remove")) send({ type: "queue_remove", index: i }); };
         acts.append(x);

@@ -266,12 +266,14 @@ export default {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
       const uid = await readSession(env, request);
       if (!uid) return new Response("Not signed in", { status: 401 });
+      if (OFFICIAL_ROOMS.some((o) => o.code === code)) await ensureOfficialRooms(env); // make sure official rooms exist
       const user = userStub(env, uid);
       const profile = await user.getProfile();
       await user.visit(code);
       const headers = new Headers(request.headers);
       const admin = await isAdminAsync(env, profile);
-      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin })));
+      const maker = admin || (await rolesFor(env, uid, profile)).isMaker;
+      headers.set("X-User", encodeURIComponent(JSON.stringify({ id: uid, name: profile.name, color: profile.color, avatar: profile.avatar || null, admin, maker })));
       headers.set("X-Room", code);
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(request, { headers }));
     }
@@ -678,7 +680,7 @@ export class Room extends DurableObject {
     this.ctx.acceptWebSocket(server);
     let who = {};
     try { who = JSON.parse(decodeURIComponent(request.headers.get("X-User") || "")); } catch {}
-    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, admin: !!who.admin, joinedAt: Date.now() });
+    server.serializeAttachment({ id: null, uid: who.id, name: who.name, color: who.color, avatar: who.avatar || null, admin: !!who.admin, maker: !!who.maker, joinedAt: Date.now() });
     const code = request.headers.get("X-Room");
     if (code && code !== this.code) { this.code = code; await this.ctx.storage.put("code", code); }
     return new Response(null, { status: 101, webSocket: client });
@@ -800,6 +802,7 @@ export class Room extends DurableObject {
       settings: this.settings,
       roomName: this.roomName,
       roomType: this.type,
+      makersCanAdd: this.makersCanAdd(),
       theme: this.theme,
       accent: this.accent,
       glow: this.glow,
@@ -839,6 +842,13 @@ export class Room extends DurableObject {
   canEdit(a) {
     if (this.type === "official") return this.isAdminHere(a.id); // only site admins curate official rooms
     return !!this.settings.openPlayback || this.isStaff(a.id);
+  }
+  // Rooms where approved room makers can add videos too (and remove their own).
+  makersCanAdd() {
+    return this.type === "official" && this.code === "entertainment";
+  }
+  canAdd(a) {
+    return this.canEdit(a) || (this.makersCanAdd() && !!a.maker);
   }
   // If no warden or mod is online, the person who's been here longest is the stand-in.
   updateTemp() {
@@ -965,7 +975,9 @@ export class Room extends DurableObject {
 
       case "load": // play now
       case "queue_add": {
-        if (!this.canEdit(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
+        if (!this.canAdd(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
+        // "Play now" interrupts everyone, so in shared rooms only full editors can use it.
+        if (msg.type === "load" && !this.canEdit(a) && this.mediaKey() && this.state.playing) msg.type = "queue_add";
         if (this.queue.length >= MAX_QUEUE) return this.send(ws, { type: "error", text: "The playlist is full. Remove some videos first." });
         let item;
         const kind = msg.kind || (msg.url ? "file" : "youtube");
@@ -973,18 +985,18 @@ export class Room extends DurableObject {
           const ref = String(msg.ref || "");
           if (!/^https:\/\/vimeo\.com\/\d+(\/[0-9a-f]+)?$/.test(ref)) return this.send(ws, { type: "error", text: "That Vimeo link doesn't look right." });
           const title = (await this.oembedTitle(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(ref)}`)) || "Vimeo video";
-          item = { kind, ref, title, addedBy: a.name };
+          item = { kind, ref, title, addedBy: a.name, addedById: a.id };
         } else if (kind === "soundcloud") {
           const ref = String(msg.ref || "");
           if (!/^https:\/\/soundcloud\.com\/[^\s?#]+$/.test(ref) || ref.length > 500) return this.send(ws, { type: "error", text: "That SoundCloud link doesn't look right." });
           const title = (await this.oembedTitle(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(ref)}`)) || "SoundCloud track";
-          item = { kind, ref, title, addedBy: a.name };
+          item = { kind, ref, title, addedBy: a.name, addedById: a.id };
         } else if (kind === "twitch") {
           const ref = String(msg.ref || "");
           const m = ref.match(/^(channel:[a-z0-9_]{3,25}|video:\d{1,15})$/);
           if (!m) return this.send(ws, { type: "error", text: "That Twitch link doesn't look right." });
           const [t, v] = ref.split(":");
-          item = { kind, ref, title: t === "channel" ? `${v} on Twitch (live)` : `Twitch video ${v}`, addedBy: a.name };
+          item = { kind, ref, title: t === "channel" ? `${v} on Twitch (live)` : `Twitch video ${v}`, addedBy: a.name, addedById: a.id };
         } else if (msg.url) {
           // Direct link to a media file (mp4, mp3, webm...): everyone's browser plays it itself.
           const url = String(msg.url).trim();
@@ -992,12 +1004,12 @@ export class Room extends DurableObject {
           try { u = new URL(url); } catch {}
           if (!u || !/^https?:$/.test(u.protocol) || url.length > 2048) return this.send(ws, { type: "error", text: "That link doesn't look right." });
           const file = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "").slice(0, 200);
-          item = { kind: "file", url, title: file || u.hostname, addedBy: a.name };
+          item = { kind: "file", url, title: file || u.hostname, addedBy: a.name, addedById: a.id };
         } else {
           const videoId = String(msg.videoId || "");
           if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return this.send(ws, { type: "error", text: "That isn't a YouTube video." });
           const title = (await this.lookupTitle(videoId)) || videoId;
-          item = { kind: "youtube", videoId, title, addedBy: a.name };
+          item = { kind: "youtube", videoId, title, addedBy: a.name, addedById: a.id };
         }
         const title = item.title;
         this.queue.push(item);
@@ -1014,9 +1026,10 @@ export class Room extends DurableObject {
       }
 
       case "queue_remove": {
-        if (!this.canEdit(a)) return;
         const i = msg.index | 0;
         if (i < 0 || i >= this.queue.length) return;
+        const own = this.makersCanAdd() && a.maker && this.queue[i].addedById === a.id;
+        if (!this.canEdit(a) && !own) return;
         this.queue.splice(i, 1);
         // Keep "what's next" pointing at the right video.
         if (i <= this.index) this.index -= 1;
