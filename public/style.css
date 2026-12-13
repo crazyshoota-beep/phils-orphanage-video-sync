@@ -107,7 +107,7 @@ body.in-room .fog, body.in-room .grain { display: none; }
 .landing { background: radial-gradient(ellipse 520px 380px at center, rgba(22, 22, 22, 0.88), rgba(22, 22, 22, 0.55) 60%, transparent 100%); flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 20px 80px; }
 .landing-logo { width: 96px; height: 96px; border-radius: 16px; object-fit: cover; filter: sepia(0.35) brightness(0.9); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
 .landing h1 { font: 34px var(--title); margin: 22px 0 4px; font-weight: 400; }
-.landing h1 span { display: block; font: 300 16px var(--body); letter-spacing: 4px; text-transform: uppercase; color: var(--dim); margin-top: 4px; }
+.landing h1 span:not(.tn-full) { display: block; font: 300 16px var(--body); letter-spacing: 4px; text-transform: uppercase; color: var(--dim); margin-top: 4px; }
 .tagline { font: 300 19px var(--body); margin: 22px 0 40px; color: #ddd; }
 .big-btn {
   background: #0e0e0e; border: 0; border-radius: 34px; padding: 20px 70px;
@@ -377,3 +377,8 @@ body[data-theme="chickenhq"] .brand i { color: #ffd27a; }
 body[data-theme="chickenhq"] .big-btn { box-shadow: 0 0 0 1px rgba(255, 138, 0, 0.6), 0 0 24px rgba(255, 120, 0, 0.25); }
 body[data-theme="chickenhq"] .tab.active, body[data-theme="chickenhq"] .ptabs button.active { color: #ffb347; }
 .theme-select { background: var(--field); color: var(--text); border: 0; border-radius: 4px; padding: 9px 10px; font: inherit; }
+.room-filter { display: flex; gap: 4px; background: rgba(17, 17, 17, 0.85); padding: 3px; border-radius: 6px; }
+.room-filter button { background: none; border: 0; color: var(--dim); padding: 6px 14px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.room-filter button.on { background: #2c2c2c; color: var(--text); font-weight: 500; }
+.myrooms-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.badge.yours { color: var(--accent-hi); font-size: 11px; font-weight: 400; }

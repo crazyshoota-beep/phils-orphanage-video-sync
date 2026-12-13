@@ -78,15 +78,12 @@
     <section class="channels" id="channels" hidden>
       <div class="channels-head">
         <h2>Rooms</h2>
-        <button class="ctl" id="newRoomBtn" hidden>+ New saved room</button>
+        <div class="room-filter" id="roomFilter">
+          <button data-f="all" class="on">All</button>
+          <button data-f="official">Official</button>
+          <button data-f="yours" hidden>Yours</button>
+        </div>
       </div>
-      <form id="newRoomForm" class="new-room" hidden>
-        <input id="newRoomName" maxlength="40" placeholder="Room name, e.g. Rocket League highlights" autocomplete="off" />
-        <label class="check" id="officialWrap" hidden><input type="checkbox" id="newRoomOfficial" /> Official room</label>
-        <select id="newRoomTheme" class="theme-select" hidden></select>
-        <button type="submit" class="btn-solid">Create</button>
-        <p class="err" id="newRoomErr"></p>
-      </form>
       <div class="room-grid" id="roomGrid"></div>
     </section>
   </main>
@@ -104,10 +101,20 @@
     </div>
     <div class="pbody">
       <section data-pbody="rooms" hidden>
+        <div class="myrooms-head" id="addRoomBar" hidden>
+          <span class="note" id="addRoomHint">Rooms you add stay on the site and show on the home page.</span>
+          <button class="ctl" id="newRoomBtn">+ Add room</button>
+        </div>
+        <form id="newRoomForm" class="new-room" hidden>
+          <input id="newRoomName" maxlength="40" placeholder="Room name, e.g. Rocket League highlights" autocomplete="off" />
+          <label class="check" id="officialWrap" hidden><input type="checkbox" id="newRoomOfficial" /> Official room</label>
+          <select id="newRoomTheme" class="theme-select" hidden></select>
+          <button type="submit" class="btn-solid">Create</button>
+          <p class="err" id="newRoomErr"></p>
+        </form>
         <ul id="myRooms" class="my-rooms"></ul>
         <div id="noRooms" class="card center" hidden>
-          <p>You haven't been in any rooms yet.</p>
-          <button class="big-btn small" id="pCreate">Create Room</button>
+          <p>No saved rooms yet. Rooms you make or visit will show up here.</p>
         </div>
       </section>
       <section data-pbody="settings" hidden>

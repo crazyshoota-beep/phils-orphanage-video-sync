@@ -120,31 +120,25 @@ function initLanding() {
     location.href = `/r/${code}`;
   });
   loadChannels();
-  meReady.then(() => {
-    if (!me.isMaker) return;
-    $("#channels").hidden = false;
-    $("#newRoomBtn").hidden = false;
-    $("#officialWrap").hidden = !me.isAdmin;
-    $("#newRoomBtn").textContent = me.isAdmin ? "+ New room" : "+ New saved room";
-  });
-  for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label + " theme"; $("#newRoomTheme").append(o); }
-  $("#newRoomOfficial").addEventListener("change", (e) => ($("#newRoomTheme").hidden = !e.target.checked));
-  $("#newRoomBtn").onclick = () => { $("#newRoomForm").hidden = !$("#newRoomForm").hidden; $("#newRoomName").focus(); };
-  $("#newRoomForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    $("#newRoomErr").textContent = "";
-    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("#newRoomName").value, official: $("#newRoomOfficial").checked, theme: $("#newRoomTheme").value }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { $("#newRoomErr").textContent = j.error || "Couldn't create the room."; return; }
-    location.href = `/r/${j.code}`;
-  });
+  document.querySelectorAll("#roomFilter button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("#roomFilter button").forEach((x) => x.classList.toggle("on", x === b));
+    roomFilter = b.dataset.f;
+    renderChannels();
+  }));
 }
 
+let channelList = [], roomFilter = "all";
 async function loadChannels() {
-  const rooms = await fetch("/api/rooms").then((r) => r.json()).catch(() => []);
+  channelList = await fetch("/api/rooms").then((r) => r.json()).catch(() => []);
+  await meReady;
+  $("#channels").hidden = channelList.length === 0;
+  document.querySelector('#roomFilter [data-f="yours"]').hidden = !channelList.some((r) => r.createdById === me.id);
+  renderChannels();
+}
+function renderChannels() {
+  const rooms = channelList.filter((r) => roomFilter === "all" || (roomFilter === "official" ? r.type === "official" : r.createdById === me.id));
   const grid = $("#roomGrid");
   grid.innerHTML = "";
-  if (rooms.length) $("#channels").hidden = false;
   for (const r of rooms) {
     const a = document.createElement("a");
     a.href = `/r/${r.code}`;
@@ -233,7 +227,22 @@ async function initProfile() {
   $("#colorPick").addEventListener("input", (e) => { me.color = e.target.value; paint(); });
   $("#colorPick").addEventListener("change", (e) => saveProfile({ color: e.target.value }).then(paint));
 
-  $("#pCreate").onclick = () => { location.href = `/r/${makeCode()}`; };
+  // Room makers and admins can add saved/official rooms from My Rooms.
+  if (me.isMaker) {
+    $("#addRoomBar").hidden = false;
+    $("#officialWrap").hidden = !me.isAdmin;
+    for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label + " theme"; $("#newRoomTheme").append(o); }
+    $("#newRoomOfficial").addEventListener("change", (e) => ($("#newRoomTheme").hidden = !e.target.checked));
+    $("#newRoomBtn").onclick = () => { $("#newRoomForm").hidden = !$("#newRoomForm").hidden; $("#newRoomName").focus(); };
+    $("#newRoomForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("#newRoomErr").textContent = "";
+      const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: $("#newRoomName").value, official: $("#newRoomOfficial").checked, theme: $("#newRoomTheme").value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { $("#newRoomErr").textContent = j.error || "Couldn't create the room."; return; }
+      location.href = `/r/${j.code}`;
+    });
+  }
   const picker = $("#themePicker");
   for (const [key, t] of Object.entries(THEMES)) {
     const b = document.createElement("button");
@@ -363,17 +372,24 @@ async function loadAdmin() {
 }
 
 async function loadRooms() {
-  const rooms = await fetch("/api/me/rooms").then((r) => r.json()).catch(() => []);
+  const [visited, all] = await Promise.all([
+    fetch("/api/me/rooms").then((r) => r.json()).catch(() => []),
+    fetch("/api/rooms").then((r) => r.json()).catch(() => []),
+  ]);
+  const mine = all.filter((r) => r.createdById === me.id && !visited.some((v) => v.code === r.code)).map((r) => ({ ...r, lastVisited: r.createdAt, mine: true }));
+  const rooms = mine.concat(visited.map((v) => ({ ...v, mine: all.some((r) => r.code === v.code && r.createdById === me.id) })));
   const ul = $("#myRooms");
   ul.innerHTML = "";
   $("#noRooms").hidden = rooms.length > 0;
   for (const r of rooms) {
     const li = document.createElement("li");
     const a = document.createElement("a"); a.href = `/r/${r.code}`;
-    a.textContent = (r.name || r.code) + (r.closed ? " (closed)" : "");
+    a.textContent = r.name || r.code;
+    if (r.mine) { const y = document.createElement("span"); y.className = "badge yours"; y.textContent = "yours"; a.append(" ", y); }
     if (r.name) { const c = document.createElement("span"); c.className = "code"; c.textContent = r.code; a.append(c); }
     const when = document.createElement("span"); when.className = "when"; when.textContent = timeAgo(r.lastVisited);
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
+    if (r.mine) x.hidden = true;
     x.onclick = async () => { await fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forget: r.code }) }); loadRooms(); };
     li.append(a, when, x);
     ul.appendChild(li);
