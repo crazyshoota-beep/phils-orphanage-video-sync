@@ -607,7 +607,20 @@ function startRoom(code, name, color) {
       setTimeout(connect, wait);
     };
   }
+  // ?debug=1 shows a log of every playback step (for tracking down phone problems).
+  const DEBUG = new URLSearchParams(location.search).has("debug");
+  const dbgLines = [];
+  function dbg(t) {
+    if (!DEBUG) return;
+    const d = new Date();
+    dbgLines.push(`${String(d.getSeconds()).padStart(2, "0")}.${String(d.getMilliseconds()).padStart(3, "0")} ${t}`);
+    if (dbgLines.length > 40) dbgLines.shift();
+    let box = document.getElementById("dbgBox");
+    if (!box) { box = document.createElement("pre"); box.id = "dbgBox"; box.className = "dbg-box"; document.body.appendChild(box); box.onclick = () => box.classList.toggle("small"); }
+    box.textContent = dbgLines.slice().reverse().join("\n");
+  }
   function send(m) {
+    if (m.type !== "ping") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
   }
   setInterval(() => send({ type: "ping", t: Date.now() }), 15000);
@@ -627,6 +640,7 @@ function startRoom(code, name, color) {
         (m.chat || []).forEach(addChat);
         break;
       case "state":
+        dbg(`GOT ${m.state && m.state.playing ? "PLAYING" : "paused"} @${m.state ? (+m.state.position).toFixed(1) : "-"}${m.by ? " by " + m.by + " (" + m.action + ")" : ""}`);
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
         roomType = m.roomType || "temp";
@@ -746,6 +760,7 @@ function startRoom(code, name, color) {
             },
             onStateChange: (e) => {
               ytState = e.data;
+              dbg(`YT ${({"-1":"unstarted",0:"ended",1:"PLAYING",2:"paused",3:"buffering",5:"cued"})[e.data] || e.data}${ytPeek ? " (peek)" : ""} t=${(ytPlayer.getCurrentTime() || 0).toFixed(1)}`);
               if (ytPeek) {
                 if (e.data === YT.PlayerState.PLAYING) { const pk = ytPeek; setTimeout(() => { if (ytPeek === pk) ytEndPeek(true); }, 150); }
                 return;
@@ -759,7 +774,7 @@ function startRoom(code, name, color) {
                 return;
               }
               // A pause nobody tapped for (phone stopped it, tab in background...) must not pause the room.
-              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500) return;
+              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500) { dbg("ignored untapped pause"); return; }
               if (e.data === YT.PlayerState.PLAYING) $("#unlock").hidden = true;
               const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
             },
@@ -975,6 +990,7 @@ function startRoom(code, name, color) {
     // A video sitting at its end can't go any further: don't keep seeking it towards a time past the end.
     const atEnd = st === "ended" && exp >= cur - 0.5;
     if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
+      dbg(`resync seek ${cur.toFixed(1)} -> ${exp.toFixed(1)}`);
       suppress();
       P.seek(exp);
       lastCur = exp;
@@ -983,15 +999,16 @@ function startRoom(code, name, color) {
     if (state.playing && !isPlaying && (st !== "ended" || cur - exp > 1)) {
       // Phones can refuse to start a video that wasn't tapped directly. Try a couple of times,
       // then stop hammering it and ask for a tap on the video itself.
-      if (playTries < 2 || force) { playTries++; suppress(); P.play(); }
-      else { $("#tapHint").hidden = false; if (current === YTP) $("#unlock").hidden = true; }
+      if (playTries < 2 || force) { playTries++; dbg(`try play #${playTries} (status ${st})`); suppress(); P.play(); }
+      else { if ($("#tapHint").hidden) dbg("gave up -> tap hint"); $("#tapHint").hidden = false; if (current === YTP) $("#unlock").hidden = true; }
     }
     if (isPlaying || !state.playing) { playTries = 0; $("#tapHint").hidden = true; }
-    if (!state.playing && isPlaying) { suppress(); P.pause(); }
+    if (!state.playing && isPlaying) { dbg("room paused -> pause here"); suppress(); P.pause(); }
   }
 
   // Called by either player when its state changes.
   function onMediaState(st) {
+    dbg(`media ${st}${suppressed() ? " (suppressed)" : ""}`);
     const prev = lastStatus;
     lastStatus = st;
     if (st === "ended") { send({ type: "ended", key: mediaKey(state), position: current ? current.time() : undefined }); return; }
@@ -1488,6 +1505,7 @@ function startRoom(code, name, color) {
   function localPlaying() { if (!current || !current.ready()) return false; const st = current.status(); return st === "playing" || st === "buffering"; }
   $("#btnPlayPause").onclick = () => {
     if (!mediaKey(state)) return;
+    dbg(`BUTTON ${$("#btnPlayPause").textContent} (room ${state.playing ? "playing" : "paused"}, here ${current ? current.status() : "-"})`);
     if (state.playing && current && !localPlaying() && !isLive(state)) {
       // The room is playing but this screen isn't (phone blocked it): just start it here.
       playTries = 0; activated = true; $("#unlock").hidden = true;
