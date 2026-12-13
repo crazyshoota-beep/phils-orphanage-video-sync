@@ -32,8 +32,8 @@ Watch YouTube together in synced rooms. It runs on a Cloudflare Worker, with one
    - Copy the **Client ID**.
    - Click **Reset Secret** and copy the **Client Secret**.
    - Under **Redirects**, add `https://<your-site>/api/auth/discord/callback` (for example `https://phils-orphanage-video-sync.<you>.workers.dev/api/auth/discord/callback`).
-3. Put the Client ID in `wrangler.jsonc` → `vars.DISCORD_CLIENT_ID`, or add it in the Cloudflare dashboard under the Worker's **Settings → Variables and Secrets**.
-4. Add the secret: `npx wrangler secret put DISCORD_CLIENT_SECRET`, or add it as a **Secret** in the same dashboard page.
+3. In the Cloudflare dashboard, open the Worker's **Settings → Variables and Secrets** and add `DISCORD_CLIENT_ID` as **Text**.
+4. On the same page, add `DISCORD_CLIENT_SECRET` as a **Secret**.
 5. Redeploy. The Discord button appears in the account menu and on the Account tab.
 
 ## Project layout

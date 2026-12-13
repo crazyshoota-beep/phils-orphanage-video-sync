@@ -19,7 +19,7 @@
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
     { "tag": "v2", "new_sqlite_classes": ["User"] }
   ],
-  // Discord sign-in (optional): set DISCORD_CLIENT_ID here and add the secret with
-  //   npx wrangler secret put DISCORD_CLIENT_SECRET
-  "vars": { "DISCORD_CLIENT_ID": "" }
+  // Discord sign-in: add DISCORD_CLIENT_ID (Text) and DISCORD_CLIENT_SECRET (Secret)
+  // in the Cloudflare dashboard. keep_vars stops deploys from wiping them.
+  "keep_vars": true
 }
