@@ -473,14 +473,18 @@ async function loadAdmin() {
   for (const r of rooms) {
     const li = document.createElement("li");
     const a = document.createElement("a"); a.href = `/r/${r.code}`; a.textContent = r.name; a.className = "an";
-    const t = document.createElement("span"); t.className = "note"; t.textContent = r.type === "official" ? "official" : `saved by ${r.createdBy}`;
+    const t = document.createElement("span"); t.className = "note"; t.textContent = r.type === "official" ? "official" : `permanent · by ${r.createdBy}`;
     const del = document.createElement("button"); del.className = "mini danger"; del.textContent = "delete";
     del.onclick = async () => {
       if (!(await askBox("Delete room?", `Delete “${r.name}”? Everyone in it is removed and its playlist is wiped.`, "Delete"))) return;
       await post("/api/admin/delete-room", { code: r.code });
       loadAdmin();
     };
-    li.append(a, t, del);
+    // Official rooms: only creators can edit or delete them.
+    const mayManage = r.type !== "official" || me.isCreator;
+    const ed = document.createElement("a"); ed.className = "ctl edit-link"; ed.href = `/r/${r.code}?edit=1`; ed.textContent = "✎ Edit";
+    ed.hidden = !mayManage; del.hidden = !mayManage;
+    li.append(a, t, ed, del);
     rl.appendChild(li);
   }
 }
