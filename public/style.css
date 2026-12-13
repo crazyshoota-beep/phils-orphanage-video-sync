@@ -307,3 +307,7 @@ body.in-room .fog, body.in-room .grain { display: none; }
 #audioTitle { font: 300 20px var(--body); max-width: min(640px, 80vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source.direct { color: #4f8fe8; cursor: default; }
 .file-thumb { width: 72px; height: 40px; border-radius: 3px; background: #222; display: grid; place-items: center; color: var(--dim); font-size: 18px; }
+.close-room { background: none; border: 1px solid #7a2c22; color: #e0786a; border-radius: 4px; padding: 8px; cursor: pointer; font-weight: 500; }
+.close-room:hover { background: #2b1510; }
+#roomSettings { display: grid; gap: 8px; }
+#urlInput:disabled { cursor: not-allowed; }

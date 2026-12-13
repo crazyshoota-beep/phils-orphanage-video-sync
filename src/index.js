@@ -114,8 +114,8 @@ export default {
         if (body.forget) await user.forget(String(body.forget));
       }
       const rooms = await user.listRooms();
-      const names = await Promise.all(rooms.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getName().catch(() => "")));
-      return json(rooms.map((r, i) => ({ ...r, name: names[i] || "" })));
+      const infos = await Promise.all(rooms.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
+      return json(rooms.map((r, i) => ({ ...r, name: infos[i].name || "", closed: !!infos[i].closed })));
     }
     if (path === "/api/register" && request.method === "POST") {
       const uid = await readSession(env, request);
@@ -340,6 +340,7 @@ export class Room extends DurableObject {
       this.mods = (await this.ctx.storage.get("mods")) || [];
       this.bans = (await this.ctx.storage.get("bans")) || {};
       this.roomName = (await this.ctx.storage.get("roomName")) || "";
+      this.closed = !!(await this.ctx.storage.get("closed"));
     });
   }
 
@@ -376,16 +377,18 @@ export class Room extends DurableObject {
   }
   // Called by the Worker (RPC) to show room names in "My Rooms".
   async getName() {
-    return this.roomName;
+    return this.closed ? "" : this.roomName;
+  }
+  async getInfo() {
+    return { name: this.roomName, closed: this.closed };
   }
   roleOf(id) {
     if (id === this.hostId) return "warden";
-    if (id === this.ownerId) return "owner";
     if (this.mods.includes(id)) return "mod";
     return null;
   }
   isStaff(id) {
-    return id === this.hostId || id === this.ownerId || this.mods.includes(id);
+    return id === this.hostId || this.mods.includes(id);
   }
   // Everyone gets the user list; staff also get the ban list.
   pushUsers() {
@@ -456,7 +459,8 @@ export class Room extends DurableObject {
     this.broadcast(msg);
   }
   canControl(a) {
-    return !this.settings.hostOnly || this.isStaff(a.id);
+    // Warden and mods always; everyone else only if the warden opened up playback.
+    return !!this.settings.openPlayback || this.isStaff(a.id);
   }
   mediaKey() {
     return (this.state.kind === "file" ? this.state.url : this.state.videoId) || null;
@@ -500,6 +504,12 @@ export class Room extends DurableObject {
 
     if (msg.type === "hello") {
       if (!a.uid) return;
+      if (this.closed) {
+        ws.serializeAttachment({ ...a, kicked: true });
+        this.send(ws, { type: "closed" });
+        try { ws.close(4002, "closed"); } catch {}
+        return;
+      }
       if (this.bans[a.uid]) {
         ws.serializeAttachment({ ...a, kicked: true });
         this.send(ws, { type: "banned" });
@@ -548,7 +558,7 @@ export class Room extends DurableObject {
 
       case "load": // play now
       case "queue_add": {
-        if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden can change videos." });
+        if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });
         let item;
         if (msg.url) {
           // Direct link to a media file (mp4, mp3, webm...): everyone's browser plays it itself.
@@ -633,10 +643,10 @@ export class Room extends DurableObject {
       }
 
       case "settings": {
-        if (a.id !== this.hostId && a.id !== this.ownerId) return;
-        if ("hostOnly" in msg) {
-          this.settings.hostOnly = !!msg.hostOnly;
-          this.system(this.settings.hostOnly ? "Only the warden and mods can control playback now." : "Everyone can control playback now.");
+        if (a.id !== this.hostId) return;
+        if ("openPlayback" in msg) {
+          this.settings.openPlayback = !!msg.openPlayback;
+          this.system(this.settings.openPlayback ? "Everyone can control playback now." : "Only the warden and mods can control playback now.");
         }
         if ("anyoneShares" in msg) {
           this.settings.anyoneShares = !!msg.anyoneShares;
@@ -648,10 +658,10 @@ export class Room extends DurableObject {
       }
 
       case "mod": {
-        // Only the warden or the room's owner can add or remove moderators.
-        if (a.id !== this.hostId && a.id !== this.ownerId) return;
+        // Only the warden can add or remove moderators.
+        if (a.id !== this.hostId) return;
         const target = this.users().find((u) => u.id === msg.id);
-        if (!target || target.id === this.hostId || target.id === this.ownerId) return;
+        if (!target || target.id === this.hostId) return;
         const has = this.mods.includes(target.id);
         if (msg.on && !has) this.mods.push(target.id);
         if (!msg.on && has) this.mods = this.mods.filter((x) => x !== target.id);
@@ -665,9 +675,9 @@ export class Room extends DurableObject {
       case "ban": {
         if (!this.isStaff(a.id)) return;
         const targetId = String(msg.id || "");
-        if (!targetId || targetId === a.id || targetId === this.hostId || targetId === this.ownerId) return;
-        // Moderators can't remove other moderators; only the warden or owner can.
-        const actorIsTop = a.id === this.hostId || a.id === this.ownerId;
+        if (!targetId || targetId === a.id || targetId === this.hostId) return;
+        // Moderators can't remove other moderators; only the warden can.
+        const actorIsTop = a.id === this.hostId;
         if (this.mods.includes(targetId) && !actorIsTop) return this.send(ws, { type: "error", text: "Only the warden can remove a moderator." });
         const target = this.users().find((u) => u.id === targetId);
         const targetName = target ? target.name : (msg.name || "Someone");
@@ -687,7 +697,7 @@ export class Room extends DurableObject {
       }
 
       case "rename_room": {
-        if (!this.isStaff(a.id)) return;
+        if (a.id !== this.hostId) return;
         const name = String(msg.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
         if (name === this.roomName) return;
         this.roomName = name;
@@ -709,14 +719,30 @@ export class Room extends DurableObject {
       }
 
       case "make_host": {
-        if (a.id !== this.hostId && a.id !== this.ownerId) return;
+        if (a.id !== this.hostId) return;
         const target = this.users().find((u) => u.id === msg.id);
-        if (!target) return;
+        if (!target || target.id === a.id) return;
+        // The old warden stays on as a moderator.
+        this.mods = this.mods.filter((x) => x !== target.id);
+        if (!this.mods.includes(a.id)) this.mods.push(a.id);
         this.hostId = target.id;
-        await this.save("hostId");
-        this.system(`${target.name} is now the warden (host).`);
+        await this.save("hostId", "mods");
+        this.system(`${a.name} handed the warden role to ${target.name}.`);
         this.pushUsers();
         this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "close_room": {
+        // Warden only: remove everyone and shut the room for good.
+        if (a.id !== this.hostId) return;
+        const ids = new Set(this.users().map((u) => u.id));
+        for (const id of ids) this.boot(id, { type: "closed", by: a.name });
+        await this.ctx.storage.deleteAll();
+        await this.ctx.storage.put("closed", true);
+        this.closed = true;
+        this.state = { kind: "youtube", videoId: null, url: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
+        this.queue = []; this.chat = []; this.mods = []; this.bans = {}; this.roomName = ""; this.hostId = null; this.ownerId = null;
         return;
       }
     }

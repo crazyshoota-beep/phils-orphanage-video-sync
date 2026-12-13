@@ -161,14 +161,18 @@
       <label id="roomNameWrap">Room name<input id="roomNameInput" maxlength="40" placeholder="Give this room a name" autocomplete="off" /></label>
       <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
       <div class="swatches" id="swatches"></div>
-      <label class="check"><input type="checkbox" id="hostOnly" /> Only the warden (host) controls playback</label>
-      <label class="check"><input type="checkbox" id="anyoneShares" /> Anyone can share this room</label>
+      <div id="roomSettings">
+        <div class="ban-title">Room settings</div>
+        <label class="check"><input type="checkbox" id="openPlayback" /> Anyone can control playback</label>
+        <label class="check"><input type="checkbox" id="anyoneShares" /> Anyone can share this room</label>
+      </div>
       <p class="hint" id="hostHint"></p>
       <div id="banSection" hidden>
         <div class="ban-title">Banned</div>
         <ul id="banList" class="ban-list"></ul>
         <p class="hint" id="banEmpty">Nobody's banned.</p>
       </div>
+      <button class="close-room" id="closeRoom" hidden>Close room</button>
     </div>
     <div id="toast" class="toast" hidden></div>
     <div id="userMenu" class="user-menu" hidden></div>

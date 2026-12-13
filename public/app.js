@@ -237,7 +237,7 @@ async function loadRooms() {
   for (const r of rooms) {
     const li = document.createElement("li");
     const a = document.createElement("a"); a.href = `/r/${r.code}`;
-    a.textContent = r.name || r.code;
+    a.textContent = (r.name || r.code) + (r.closed ? " (closed)" : "");
     if (r.name) { const c = document.createElement("span"); c.className = "code"; c.textContent = r.code; a.append(c); }
     const when = document.createElement("span"); when.className = "when"; when.textContent = timeAgo(r.lastVisited);
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
@@ -261,7 +261,7 @@ function startRoom(code, name, color) {
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
   let myId = null, ownerId = null, bans = [], stopped = false, roomName = "";
-  let state = null, queue = [], hostId = null, settings = { hostOnly: false }, users = [];
+  let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
   let suppressUntil = 0, lastSent = 0;
@@ -269,9 +269,9 @@ function startRoom(code, name, color) {
 
   const serverNow = () => Date.now() + clockOffset;
   const myRole = () => (users.find((u) => u.id === myId) || {}).role || null;
-  const isTop = () => myId && (myId === hostId || myId === ownerId);
+  const isTop = () => !!myId && myId === hostId; // the warden
   const isStaff = () => isTop() || myRole() === "mod";
-  const canControl = () => !settings.hostOnly || isStaff();
+  const canControl = () => !!settings.openPlayback || isStaff();
   const suppress = (ms = 1200) => { suppressUntil = performance.now() + ms; };
   const suppressed = () => performance.now() < suppressUntil;
   const expected = () => {
@@ -331,6 +331,10 @@ function startRoom(code, name, color) {
       case "users":
         users = m.users; hostId = m.hostId; ownerId = m.ownerId; bans = m.bans || [];
         renderUsers();
+        break;
+      case "closed":
+        stopped = true;
+        showRemoved(m.by ? `${m.by} closed this room.` : "This room has been closed.", false);
         break;
       case "kicked":
       case "banned":
@@ -484,7 +488,7 @@ function startRoom(code, name, color) {
   }
 
   function userAction(type, position) {
-    if (!canControl()) { toast("Only the warden can control playback."); applyState(true); return; }
+    if (!canControl()) { toast("Only the warden and mods can control playback."); applyState(true); return; }
     lastSent = performance.now();
     // Update locally right away so the drift loop doesn't fight the user.
     state = { ...state, position, updatedAt: serverNow(), playing: type === "play" ? true : type === "pause" ? false : state.playing };
@@ -511,6 +515,12 @@ function startRoom(code, name, color) {
       }
     }
     lastCur = cur;
+    // Safety net: if the YouTube embed ends up on a different video (e.g. someone clicked a
+    // suggested video inside the player), snap it back to the room's video.
+    if (current === YTP && !suppressed() && ytPlayer.getVideoData) {
+      const vid = (ytPlayer.getVideoData() || {}).video_id;
+      if (vid && vid !== state.videoId) { loadedId = null; applyState(true); return; }
+    }
     if (!suppressed()) applyState();
   }, 500);
 
@@ -522,6 +532,9 @@ function startRoom(code, name, color) {
     $("#btnPlayPause").textContent = has && state.playing ? "Pause" : "Play";
     $("#btnNext").disabled = !queue.length || !canControl();
     $("#playNow").disabled = !canControl();
+    $("#urlInput").disabled = !canControl();
+    $("#urlInput").placeholder = canControl() ? "Enter media url here" : "Only the warden and mods can add videos";
+    fileEl.controls = canControl();
   }
 
   function renderQueue() {
@@ -556,7 +569,7 @@ function startRoom(code, name, color) {
     });
   }
 
-  const ROLE_LABEL = { warden: "warden", owner: "owner", mod: "mod" };
+  const ROLE_LABEL = { warden: "warden", mod: "mod" };
   function renderUsers() {
     const ul = $("#userList");
     ul.innerHTML = "";
@@ -576,15 +589,16 @@ function startRoom(code, name, color) {
       ul.appendChild(li);
     }
     // settings panel bits
-    $("#hostOnly").checked = !!settings.hostOnly;
-    $("#hostOnly").disabled = !isTop();
+    $("#openPlayback").checked = !!settings.openPlayback;
+    $("#openPlayback").disabled = !isTop();
     $("#anyoneShares").checked = !!settings.anyoneShares;
     $("#anyoneShares").disabled = !isTop();
+    $("#closeRoom").hidden = !isTop();
     const canShare = isStaff() || !!settings.anyoneShares;
     $("#copyLink").hidden = !canShare;
     $("#emptyInvite").hidden = !canShare;
     if (!canShare) $("#sharePop").hidden = true;
-    $("#hostHint").textContent = isTop() ? "You're the warden of this room." : myRole() === "mod" ? "You're a moderator here." : "Only the warden can change this.";
+    $("#hostHint").textContent = isTop() ? "You're the warden of this room." : myRole() === "mod" ? "You're a moderator here. Only the warden can change room settings." : "Only the warden can change room settings.";
     const bl = $("#banList");
     bl.innerHTML = "";
     $("#banSection").hidden = !isStaff();
@@ -606,14 +620,14 @@ function startRoom(code, name, color) {
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
     const input = $("#roomNameInput");
     if (document.activeElement !== input) input.value = roomName;
-    input.disabled = !isStaff();
-    input.placeholder = isStaff() ? "Give this room a name" : "Only the warden or mods can rename";
+    input.disabled = !isTop();
+    input.placeholder = isTop() ? "Give this room a name" : "Only the warden can rename the room";
   }
   $("#roomNameInput").addEventListener("change", (e) => send({ type: "rename_room", name: e.target.value }));
   $("#roomNameInput").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
 
   function canModerate(u) {
-    if (!myId || u.id === myId || u.id === ownerId || u.id === hostId) return false;
+    if (!myId || u.id === myId || u.id === hostId) return false;
     if (isTop()) return true;
     return myRole() === "mod" && u.role !== "mod";
   }
@@ -757,7 +771,10 @@ function startRoom(code, name, color) {
     send({ type: "chat", text });
     $("#chatInput").value = "";
   });
-  $("#hostOnly").addEventListener("change", (e) => send({ type: "settings", hostOnly: e.target.checked }));
+  $("#openPlayback").addEventListener("change", (e) => send({ type: "settings", openPlayback: e.target.checked }));
+  $("#closeRoom").onclick = () => {
+    if (confirm("Close this room for everyone? Everyone in it will be removed and the link will stop working.")) send({ type: "close_room" });
+  };
   $("#anyoneShares").addEventListener("change", (e) => send({ type: "settings", anyoneShares: e.target.checked }));
   // ---- Invite / share ----
   const sharePop = $("#sharePop");
