@@ -1013,7 +1013,9 @@ function startRoom(code, name, color) {
       else { if ($("#tapHint").hidden) dbg("gave up -> tap hint"); $("#tapHint").hidden = false; if (current === YTP) $("#unlock").hidden = true; }
     }
     if (isPlaying || !state.playing) { playTries = 0; $("#tapHint").hidden = true; }
-    if (!state.playing && isPlaying) { dbg("room paused -> pause here"); suppress(); P.pause(); }
+    // Only stop a video that is actually playing. "Buffering" while the room is paused is usually
+    // someone pressing Play on the video itself - let it start; the "playing" event then plays it for everyone.
+    if (!state.playing && st === "playing") { dbg("room paused -> pause here"); suppress(); P.pause(); }
   }
 
   // Called by either player when its state changes.
