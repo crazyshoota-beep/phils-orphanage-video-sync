@@ -271,11 +271,12 @@ export default {
       if (request.method === "POST") {
         const body = await request.json().catch(() => ({}));
         if (body.forget) await user.forget(String(body.forget));
+        if (body.seen && ROOM_RE.test(body.seen)) { await user.nameRoom(String(body.seen), String(body.name || "").slice(0, 40)); return json({ ok: true }); }
       }
+      // History of every room this person has been in: live rooms are links, closed ones are kept as text.
       const rooms = await user.listRooms();
-      const perm = await registry(env).rooms();
-      const keep = rooms.filter((r) => perm[r.code]);
-      return json(keep.map((r) => ({ ...r, name: perm[r.code].name, type: perm[r.code].type })));
+      const infos = await Promise.all(rooms.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
+      return json(rooms.map((r, i) => ({ ...r, name: infos[i].alive && infos[i].name ? infos[i].name : r.name || "", type: infos[i].type || "temp", alive: !!infos[i].alive })));
     }
     if (path === "/api/register" && request.method === "POST") {
       const uid = await readSession(env, request);
@@ -505,9 +506,16 @@ export class User extends DurableObject {
   }
   async visit(code) {
     const rooms = (await this.ctx.storage.get("rooms")) || {};
-    rooms[code] = { code, lastVisited: Date.now(), firstVisited: rooms[code]?.firstVisited || Date.now() };
+    rooms[code] = { code, name: rooms[code]?.name || "", lastVisited: Date.now(), firstVisited: rooms[code]?.firstVisited || Date.now() };
     const list = Object.values(rooms).sort((a, b) => b.lastVisited - a.lastVisited).slice(0, 50);
     await this.ctx.storage.put("rooms", Object.fromEntries(list.map((r) => [r.code, r])));
+  }
+  // Remember a room's name so the history still shows it after the room closes.
+  async nameRoom(code, name) {
+    const rooms = (await this.ctx.storage.get("rooms")) || {};
+    if (!rooms[code] || !name || rooms[code].name === name) return;
+    rooms[code].name = name;
+    await this.ctx.storage.put("rooms", rooms);
   }
   async forget(code) {
     const rooms = (await this.ctx.storage.get("rooms")) || {};
@@ -664,7 +672,7 @@ export class Room extends DurableObject {
   }
   async getInfo() {
     const playing = !!this.mediaKey() && this.state.playing;
-    return { name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, glow: this.glow, playing, title: this.state.title, viewers: this.users().length };
+    return { alive: this.type !== "temp" || !!this.hostId, name: this.roomName, type: this.type, theme: this.theme, accent: this.accent, glow: this.glow, playing, title: this.state.title, viewers: this.users().length };
   }
   // Set up a permanent room (called by the Worker when a room maker creates one).
   async init({ code, type, name, theme, accent, hostId }) {
@@ -1211,6 +1219,7 @@ export class Room extends DurableObject {
         this.state.updatedAt = Date.now();
         await this.save("state");
       }
+      await this.checkTempRoom(); // empty everyday room: start its 5-minute countdown
       return;
     }
     this.system(`${a.name} left.`);

@@ -411,3 +411,7 @@ body.room-neon .player-frame { box-shadow: 0 0 0 2px var(--n), 0 0 14px var(--ng
 .range-row span { width: 38px; text-align: right; color: var(--text); }
 .bot-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 4px; }
 .bot-card .note:empty { display: none; }
+.my-rooms .room-title { flex: 1; font-weight: 500; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-rooms a.room-title:hover { text-decoration: underline; }
+.my-rooms li.gone { background: #1f1f1f; }
+.my-rooms li.gone .room-title { color: var(--faint); font-weight: 400; }

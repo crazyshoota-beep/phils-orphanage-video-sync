@@ -421,26 +421,35 @@ async function loadAdmin() {
 }
 
 async function loadRooms() {
-  const [visited, all] = await Promise.all([
+  const [history, all] = await Promise.all([
     fetch("/api/me/rooms").then((r) => r.json()).catch(() => []),
     fetch("/api/rooms").then((r) => r.json()).catch(() => []),
   ]);
-  const mine = all.filter((r) => r.createdById === me.id && !visited.some((v) => v.code === r.code)).map((r) => ({ ...r, lastVisited: r.createdAt, mine: true }));
-  const rooms = mine.concat(visited.map((v) => ({ ...v, mine: all.some((r) => r.code === v.code && r.createdById === me.id) })));
+  // Permanent rooms you made always show, even if you haven't been in them yet.
+  const made = all.filter((r) => r.createdById === me.id && !history.some((h) => h.code === r.code))
+    .map((r) => ({ code: r.code, name: r.name, type: r.type, alive: true, lastVisited: r.createdAt }));
+  const rooms = made.concat(history).sort((a, b) => b.lastVisited - a.lastVisited);
+  const mineCodes = new Set(all.filter((r) => r.createdById === me.id).map((r) => r.code));
   const ul = $("#myRooms");
   ul.innerHTML = "";
   $("#noRooms").hidden = rooms.length > 0;
+  const typeLabel = { official: "Official", saved: "Permanent", temp: "Everyday" };
   for (const r of rooms) {
     const li = document.createElement("li");
-    const a = document.createElement("a"); a.href = `/r/${r.code}`;
-    a.textContent = r.name || r.code;
-    if (r.mine) { const y = document.createElement("span"); y.className = "badge yours"; y.textContent = "yours"; a.append(" ", y); }
-    if (r.name) { const c = document.createElement("span"); c.className = "code"; c.textContent = r.code; a.append(c); }
-    const when = document.createElement("span"); when.className = "when"; when.textContent = timeAgo(r.lastVisited);
+    if (!r.alive) li.className = "gone";
+    const name = r.name || r.code;
+    let title;
+    if (r.alive) { title = document.createElement("a"); title.href = `/r/${r.code}`; }
+    else title = document.createElement("span");
+    title.className = "room-title"; title.textContent = name;
+    if (mineCodes.has(r.code)) { const y = document.createElement("span"); y.className = "badge yours"; y.textContent = "yours"; title.append(" ", y); }
+    const meta = document.createElement("span"); meta.className = "when";
+    const when = new Date(r.lastVisited).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    meta.textContent = r.alive ? `${typeLabel[r.type] || "Room"} · ${timeAgo(r.lastVisited)}` : `closed · you were there ${when}`;
     const x = document.createElement("button"); x.className = "mini"; x.textContent = "forget";
-    if (r.mine) x.hidden = true;
+    x.hidden = mineCodes.has(r.code) && r.alive;
     x.onclick = async () => { await fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forget: r.code }) }); loadRooms(); };
-    li.append(a, when, x);
+    li.append(title, meta, x);
     ul.appendChild(li);
   }
 }
@@ -1058,8 +1067,13 @@ function startRoom(code, name, color) {
     $("#neonGlow").disabled = !roomAccent;
   }
 
+  let savedName = null;
   function renderRoomName() {
     renderNeon();
+    if (roomName && roomName !== savedName) {
+      savedName = roomName;
+      fetch("/api/me/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seen: code, name: roomName }) }).catch(() => {});
+    }
     const wn = $("#wardenNotice");
     wn.hidden = !lastStaff();
     if (!wn.hidden) wn.textContent = isTop() ? "You're the warden. This room closes 5 minutes after you and all mods leave." : "You're the last mod here. This room closes 5 minutes after you leave.";
