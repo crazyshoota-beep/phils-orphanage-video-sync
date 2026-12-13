@@ -97,25 +97,20 @@ function openCreate(type = "temp") {
   $("#crName").value = "";
   const maker = me && me.isMaker;
   $("#crPerm").hidden = !maker;
-  $("#crOfficialBtn").hidden = !(me && me.isAdmin);
   setCrType(maker ? type : "temp");
   setTimeout(() => $("#crName").focus(), 50);
 }
 function setCrType(t) {
   crType = t;
   document.querySelectorAll("#crType button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
-  $("#crThemeRow").hidden = t !== "official";
   $("#crAccentRow").hidden = t === "temp";
 }
 (function setupCreate() {
   document.querySelectorAll("#crType button").forEach((b) => (b.onclick = () => setCrType(b.dataset.t)));
-  for (const [key, t] of Object.entries(THEMES)) { const o = document.createElement("option"); o.value = key; o.textContent = t.label; $("#crTheme").append(o); }
   const box = $("#crAccents");
-  const none = document.createElement("button"); none.type = "button"; none.className = "swatch none on"; none.title = "None"; none.textContent = "∅";
-  none.onclick = () => { crAccent = ""; box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === none)); };
-  box.append(none);
+  crAccent = NEON[4];
   for (const c of NEON) {
-    const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon"; b.style.background = c; b.style.setProperty("--n", c); b.title = c;
+    const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon" + (c === crAccent ? " on" : ""); b.style.background = c; b.style.setProperty("--n", c); b.title = c;
     b.onclick = () => { crAccent = c; box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x === b)); };
     box.append(b);
   }
@@ -129,7 +124,7 @@ function setCrType(t) {
       return;
     }
     if (!name) { $("#crErr").textContent = "Permanent rooms need a name."; return; }
-    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, official: crType === "official", theme: $("#crTheme").value, accent: crAccent }) });
+    const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, accent: crAccent }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { $("#crErr").textContent = j.error || "Couldn't create the room."; return; }
     location.href = `/r/${j.code}`;
@@ -279,7 +274,7 @@ async function initProfile() {
   // Room makers and admins can add saved/official rooms from My Rooms.
   if (me.isMaker) {
     $("#addRoomBar").hidden = false;
-    $("#newRoomBtn").onclick = () => openCreate(me.isAdmin ? "official" : "saved");
+    $("#newRoomBtn").onclick = () => openCreate("saved");
   }
   const picker = $("#themePicker");
   for (const [key, t] of Object.entries(THEMES)) {
@@ -448,7 +443,7 @@ function startRoom(code, name, color) {
 
   // ---- state ----
   let ws = null, retry = 0, retry0 = false, activated = false;
-  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null;
+  let myId = null, ownerId = null, bans = [], stopped = false, roomName = "", curIndex = -1, roomType = "temp", leaveWarning = true, pendingName = null, roomAccent = "";
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
@@ -517,7 +512,8 @@ function startRoom(code, name, color) {
         roomType = m.roomType || "temp";
         document.body.style.setProperty("--n", m.accent || "transparent");
         document.body.classList.toggle("room-neon", !!m.accent);
-        if (roomType === "official" && (m.theme || null) !== roomThemeKey) { roomThemeKey = m.theme || null; applyTheme(); }
+        roomAccent = m.accent || "";
+        // (Official room themes will be added here later; website themes never apply to rooms.)
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
         applyState(true);
@@ -1023,13 +1019,29 @@ function startRoom(code, name, color) {
     askLeave(() => (location.href = a.href));
   }, true);
 
+  function renderNeon() {
+    const show = roomType !== "temp" && isTop();
+    $("#neonSettings").hidden = !show;
+    if (!show) return;
+    const box = $("#roomNeon");
+    if (!box.children.length) {
+      for (const c of NEON) {
+        const b = document.createElement("button"); b.type = "button"; b.className = "swatch neon"; b.dataset.c = c; b.style.background = c; b.style.setProperty("--n", c); b.title = c;
+        b.onclick = () => send({ type: "set_accent", accent: c });
+        box.append(b);
+      }
+    }
+    box.querySelectorAll(".swatch").forEach((x) => x.classList.toggle("on", x.dataset.c === roomAccent));
+  }
+
   function renderRoomName() {
+    renderNeon();
     const wn = $("#wardenNotice");
     wn.hidden = !lastStaff();
     if (!wn.hidden) wn.textContent = isTop() ? "You're the warden. This room closes 5 minutes after you and all mods leave." : "You're the last mod here. This room closes 5 minutes after you leave.";
     if (pendingName && isTop() && !roomName) { send({ type: "rename_room", name: pendingName }); pendingName = null; history.replaceState(null, "", location.pathname); }
     const note = $("#roomTypeNote");
-    note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Saved room";
+    note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Permanent room";
     note.className = "room-type " + roomType;
     $("#roomCode").textContent = roomName ? `${roomName} · ${code}` : `Room ${code}`;
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;

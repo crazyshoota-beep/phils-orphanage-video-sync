@@ -212,6 +212,7 @@ export default {
       const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
       if (!name) return json({ error: "Give the room a name." }, { status: 400 });
       const type = body.official && roles.isAdmin ? "official" : "saved";
+      if (type === "saved" && !/^#[0-9a-f]{6}$/i.test(body.accent || "")) body.accent = "#00e5ff";
       const theme = type === "official" ? String(body.theme || "").slice(0, 40) : "";
       const accent = /^#[0-9a-f]{6}$/i.test(body.accent || "") ? body.accent.toLowerCase() : "";
       const code = `${slugify(name)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -403,6 +404,7 @@ export class Registry extends DurableObject {
   async rooms() { return (await this.ctx.storage.get("rooms")) || {}; }
   async addRoom(r) { const rooms = await this.rooms(); rooms[r.code] = r; await this.ctx.storage.put("rooms", rooms); }
   async removeRoom(code) { const rooms = await this.rooms(); delete rooms[code]; await this.ctx.storage.put("rooms", rooms); }
+  async setAccent(code, accent) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].accent = accent; await this.ctx.storage.put("rooms", rooms); } }
   async renameRoom(code, name) { const rooms = await this.rooms(); if (rooms[code]) { rooms[code].name = name; await this.ctx.storage.put("rooms", rooms); } }
   async makers() { return (await this.ctx.storage.get("makers")) || {}; }
   async isMaker(uid) { return !!(await this.makers())[uid]; }
@@ -619,6 +621,7 @@ export class Room extends DurableObject {
   }
   // Adding/removing playlist videos: warden and mods, or everyone in an open room.
   canEdit(a) {
+    if (this.type === "official") return this.isAdminHere(a.id); // only site admins curate official rooms
     return !!this.settings.openPlayback || this.isStaff(a.id);
   }
   // If no warden or mod is online, the person who's been here longest is the stand-in.
@@ -802,6 +805,16 @@ export class Room extends DurableObject {
         // Keep "what's next" pointing at the right video.
         if (i <= this.index) this.index -= 1;
         await this.save("queue", "index");
+        this.broadcast(this.snapshot());
+        return;
+      }
+
+      case "set_accent": {
+        if (this.type === "temp" || !this.isTop(a.id)) return;
+        if (!/^#[0-9a-f]{6}$/i.test(msg.accent || "")) return;
+        this.accent = msg.accent.toLowerCase();
+        await this.ctx.storage.put("accent", this.accent);
+        if (this.code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).setAccent(this.code, this.accent).catch(() => {});
         this.broadcast(this.snapshot());
         return;
       }

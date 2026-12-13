@@ -210,6 +210,10 @@
       <label id="roomNameWrap">Room name<input id="roomNameInput" maxlength="40" placeholder="Give this room a name" autocomplete="off" /></label>
       <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" /></label>
       <div class="swatches" id="swatches"></div>
+      <div id="neonSettings" hidden>
+        <div class="ban-title">Neon border</div>
+        <div class="swatches" id="roomNeon"></div>
+      </div>
       <div id="roomSettings">
         <div class="ban-title">Room settings</div>
         <label class="check"><input type="checkbox" id="openPlayback" /> Anyone can control playback</label>
@@ -258,14 +262,9 @@
         <div class="seg" id="crType">
           <button type="button" data-t="temp" class="on">Everyday<small>Closes after the warden and mods leave</small></button>
           <button type="button" data-t="saved">Permanent<small>Stays on the site and the home page</small></button>
-          <button type="button" data-t="official" id="crOfficialBtn" hidden>Official<small>Admins only, with its own theme</small></button>
-        </div>
-        <div id="crThemeRow" hidden>
-          <div class="field-label">Theme</div>
-          <select id="crTheme" class="theme-select"></select>
         </div>
         <div id="crAccentRow" hidden>
-          <div class="field-label">Neon border (optional)</div>
+          <div class="field-label">Neon border colour</div>
           <div class="swatches" id="crAccents"></div>
         </div>
       </div>
