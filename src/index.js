@@ -144,7 +144,8 @@ async function verifyDiscord(request, env, body) {
     } catch { return false; }
   }
 }
-const reply = (content, ephemeral = true) => json({ type: 4, data: { content, flags: ephemeral ? 64 : 0, allowed_mentions: { parse: [] } } });
+// flags: 64 = only the person sees it, 4 = no link preview cards
+const reply = (content, ephemeral = true, noPreviews = false) => json({ type: 4, data: { content, flags: (ephemeral ? 64 : 0) | (noPreviews ? 4 : 0), allowed_mentions: { parse: [] } } });
 const SYNC_COMMAND = {
   name: "sync", description: "Video Sync website controls",
   options: [
@@ -198,7 +199,7 @@ async function handleInteraction(request, env, url) {
         "`/sync delete <room code>`: delete a permanent room",
         "",
         `Website: ${site}`,
-      ].join("\n"));
+      ].join("\n"), true, true);
     case "watch": {
       const name = String(opt("name") || "").trim().slice(0, 40);
       const code = `${slugify(name || "watch")}-${Math.random().toString(36).slice(2, 6)}`;
@@ -238,7 +239,15 @@ async function handleInteraction(request, env, url) {
     case "rooms": {
       const rooms = Object.values(await reg.rooms());
       if (!rooms.length) return reply("No permanent rooms yet.");
-      return reply(rooms.map((r) => `• **${r.name}** (\`${r.code}\`) by ${r.createdBy}: ${site}/r/${r.code}`).join("\n"));
+      const rank = (r) => { const i = OFFICIAL_ROOMS.findIndex((o) => o.code === r.code); return i === -1 ? 999 : i; };
+      rooms.sort((a, b) => (a.type === b.type ? rank(a) - rank(b) || a.name.localeCompare(b.name) : a.type === "official" ? -1 : 1));
+      const line = (r) => `• [${r.name}](${site}/r/${r.code})` + (r.type === "official" ? "" : ` · by ${r.createdBy}`);
+      const off = rooms.filter((r) => r.type === "official"), perm = rooms.filter((r) => r.type !== "official");
+      const parts = [];
+      if (off.length) parts.push("**Official rooms**", ...off.map(line));
+      if (perm.length) parts.push("", "**Permanent rooms**", ...perm.map(line));
+      parts.push("", "Delete one with `/sync delete <code>`: the code is the end of its link.");
+      return reply(parts.join("\n"), true, true);
     }
     case "delete": {
       if (!callerIsAdmin) return adminOnly();
@@ -503,7 +512,7 @@ export default {
       const page = await env.ASSETS.fetch(new Request(new URL("/", url), request));
       const name = await env.ROOMS.get(env.ROOMS.idFromName(code)).getName().catch(() => "");
       const title = name ? `${name} · Phils Orphanage` : `Room ${code} · Phils Orphanage`;
-      const desc = "Join me to watch YouTube together, in sync.";
+      const desc = "Join me to watch videos together, in sync.";
       const set = (v) => ({ element(el) { el.setAttribute("content", v); } });
       return new HTMLRewriter()
         .on("title", { element(el) { el.setInnerContent(title); } })
