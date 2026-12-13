@@ -658,10 +658,29 @@ function startRoom(code, name, color) {
     $("#chatInput").value = "";
   });
   $("#hostOnly").addEventListener("change", (e) => send({ type: "settings", hostOnly: e.target.checked }));
-  $("#copyLink").onclick = async () => {
-    const link = `${location.origin}/r/${code}`;
-    try { await navigator.clipboard.writeText(link); toast("Invite link copied."); }
-    catch { prompt("Copy this link:", link); }
+  // ---- Invite / share ----
+  const sharePop = $("#sharePop");
+  const link = `${location.origin}/r/${code}`;
+  const openShare = (e) => {
+    e.stopPropagation();
+    $("#shareLink").value = link;
+    $("#shareRoomName").textContent = roomName || code;
+    $("#shareNative").hidden = !navigator.share;
+    sharePop.hidden = !sharePop.hidden;
+    if (!sharePop.hidden) $("#shareLink").select();
+  };
+  $("#copyLink").onclick = openShare;
+  $("#emptyInvite").onclick = openShare;
+  document.addEventListener("click", (e) => { if (!sharePop.hidden && !sharePop.contains(e.target)) sharePop.hidden = true; });
+  $("#shareLink").addEventListener("focus", (e) => e.target.select());
+  $("#shareCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText(link); }
+    catch { $("#shareLink").select(); document.execCommand("copy"); }
+    $("#shareCopy").textContent = "Copied!";
+    setTimeout(() => ($("#shareCopy").textContent = "Copy"), 1500);
+  };
+  $("#shareNative").onclick = () => {
+    navigator.share({ title: roomName || "Phils Orphanage Video Sync", text: `Come watch with me${roomName ? ` in "${roomName}"` : ""}!`, url: link }).catch(() => {});
   };
   document.querySelectorAll(".tab").forEach((t) =>
     t.addEventListener("click", () => {
