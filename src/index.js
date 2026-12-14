@@ -109,6 +109,7 @@ const ROOM_ART = {
   twitch: { icon: "/rooms/twitch/icon.png", bg: "/rooms/twitch/bg.jpg" },
   anime: { icon: "/rooms/anime/icon.png", bg: "/rooms/anime/bg.jpg" },
   "age-of-empires": { icon: "/rooms/age-of-empires/icon.png", bg: "/rooms/age-of-empires/bg.jpg" },
+  entertainment: { icon: "/rooms/entertainment/icon.png", bg: "/rooms/entertainment/bg.jpg" },
   "world-of-warcraft": { icon: "/rooms/world-of-warcraft/icon.png", bg: "/rooms/world-of-warcraft/bg.jpg" },
   "rocket-league": { icon: "/rooms/rocket-league/icon.png", bg: "/rooms/rocket-league/bg.jpg" },
 };
