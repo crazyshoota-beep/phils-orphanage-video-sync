@@ -1293,6 +1293,19 @@ function startRoom(code, name, color) {
     if (roomBgUrl) {
       document.querySelector(".bg-photo").style.background = `#0b0d10 url("${roomBgUrl}") center / cover no-repeat`;
       document.querySelector(".scene").style.opacity = 0.3;
+      // Bright pictures get dimmed more so chat and buttons stay readable.
+      const url = roomBgUrl, probe = new Image();
+      probe.onload = () => {
+        try {
+          const c = document.createElement("canvas"); c.width = 32; c.height = 18;
+          const g = c.getContext("2d"); g.drawImage(probe, 0, 0, 32, 18);
+          const d = g.getImageData(0, 0, 32, 18).data; let sum = 0;
+          for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          const lum = sum / (d.length / 4); // 0..255
+          if (url === roomBgUrl) document.querySelector(".scene").style.opacity = Math.max(0.1, Math.min(0.3, 0.3 * 75 / Math.max(lum, 1)));
+        } catch {}
+      };
+      probe.src = url;
     } else applyTheme();
   }
   function renderImages() {

@@ -107,6 +107,7 @@ const OFFICIAL_ROOMS = [
 const ROOM_ART = {
   youtube: { icon: "/rooms/youtube/icon.png", bg: "/rooms/youtube/bg.jpg" },
   twitch: { icon: "/rooms/twitch/icon.png", bg: "/rooms/twitch/bg.jpg" },
+  anime: { icon: "/rooms/anime/icon.png", bg: "/rooms/anime/bg.jpg" },
   "rocket-league": { icon: "/rooms/rocket-league/icon.png", bg: "/rooms/rocket-league/bg.jpg" },
 };
 async function ensureOfficialRooms(env) {
