@@ -1096,9 +1096,38 @@ function startRoom(code, name, color) {
       if (i === curIndex) li.className = "now";
       if (canEdit() && queue.length > 1) {
         const grip = document.createElement("span"); grip.className = "grip"; grip.textContent = "⠿"; grip.title = "Drag to reorder";
-        grip.addEventListener("pointerdown", (e) => startDrag(e, li, i));
+        grip.addEventListener("pointerdown", (e) => { e.stopPropagation(); startDrag(e, li, i); });
         li.append(grip);
         li.classList.add("draggable");
+        // The whole card can be picked up too: with a mouse once it moves a little,
+        // on a phone with a short press-and-hold (so normal swiping still scrolls the list).
+        li.addEventListener("contextmenu", (e) => { if (e.pointerType !== "mouse") e.preventDefault(); });
+        li.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0 || e.target.closest("button")) return;
+          const sx = e.clientX, sy = e.clientY, touch = e.pointerType !== "mouse";
+          let timer = null, done = false;
+          const begin = () => {
+            if (done) return; done = true; cleanup();
+            if (touch) {
+              const block = (ev) => ev.preventDefault();
+              document.addEventListener("touchmove", block, { passive: false });
+              const off = () => { document.removeEventListener("touchmove", block); document.removeEventListener("pointerup", off); document.removeEventListener("pointercancel", off); };
+              document.addEventListener("pointerup", off); document.addEventListener("pointercancel", off);
+              if (navigator.vibrate) navigator.vibrate(15);
+            }
+            startDrag({ clientX: sx, clientY: sy, preventDefault() {} }, li, i);
+          };
+          const mv = (ev) => {
+            const d = Math.hypot(ev.clientX - sx, ev.clientY - sy);
+            if (!touch && d > 4) begin();
+            else if (touch && d > 8) { done = true; cleanup(); } // it's a scroll, not a pick-up
+          };
+          const cancel = () => { done = true; cleanup(); };
+          const cleanup = () => { clearTimeout(timer); document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", cancel); document.removeEventListener("pointercancel", cancel); };
+          document.addEventListener("pointermove", mv); document.addEventListener("pointerup", cancel); document.addEventListener("pointercancel", cancel);
+          if (touch) timer = setTimeout(begin, 280);
+          else e.preventDefault(); // no text selection on the card
+        });
       }
       let img;
       if (item.kind && item.kind !== "youtube") {
@@ -1106,7 +1135,7 @@ function startRoom(code, name, color) {
         img.textContent = { vimeo: "V", soundcloud: "♪", twitch: "◉" }[item.kind] || (AUDIO_RE.test(item.url || "") ? "♪" : "▶");
       } else {
         img = document.createElement("img");
-        img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy";
+        img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy"; img.draggable = false;
       }
       const info = document.createElement("div");
       const t = document.createElement("div"); t.className = "qt"; t.textContent = item.title;
@@ -1114,15 +1143,15 @@ function startRoom(code, name, color) {
       by.textContent = i === curIndex ? "▶ now playing" : item.addedBy ? `added by ${item.addedBy}` : "";
       info.append(t, by);
       const acts = document.createElement("div"); acts.className = "qa";
-      if (canControl() && i !== curIndex) {
-        const p = document.createElement("button"); p.className = "mini"; p.textContent = "▶"; p.title = "Play this";
-        p.onclick = () => send({ type: "queue_play", index: i });
-        acts.append(p);
-      }
       if (canEdit() || (makersCanAdd && me && me.isMaker && item.addedById === myId)) {
-        const x = document.createElement("button"); x.className = "mini"; x.textContent = "✕"; x.title = "Remove from playlist";
+        const x = document.createElement("button"); x.className = "mini q-x"; x.textContent = "✕"; x.title = "Remove from playlist";
         x.onclick = async () => { if (await askBox("Remove video?", `Remove “${item.title}” from the playlist?`, "Remove")) send({ type: "queue_remove", index: i }); };
         acts.append(x);
+      }
+      if (canControl() && i !== curIndex) {
+        const p = document.createElement("button"); p.className = "mini q-play"; p.textContent = "▶"; p.title = "Play this";
+        p.onclick = () => send({ type: "queue_play", index: i });
+        acts.append(p);
       }
       li.append(img, info, acts);
       ol.appendChild(li);
