@@ -740,6 +740,15 @@ export class Room extends DurableObject {
         if (cur) { this.queue.unshift({ kind: st.kind || "youtube", videoId: st.videoId || null, url: st.url || null, ref: st.ref || null, title: st.title, addedBy: "" }); this.index = 0; }
         else this.index = -1;
       } else this.index = idx;
+      // Repair: the video on screen must always be in the playlist (older rooms could lose it).
+      {
+        const st = this.state, key = st.videoId || st.url || st.ref;
+        if (key) {
+          const at = this.queue.findIndex((q) => (q.videoId || q.url || q.ref) === key);
+          if (at >= 0) this.index = at;
+          else { this.queue.unshift({ kind: st.kind || "youtube", videoId: st.videoId || null, url: st.url || null, ref: st.ref || null, title: st.title, addedBy: "" }); this.index = 0; }
+        }
+      }
       this.tempId = null; // stand-in controller when no warden/mod is online (not saved)
       this.chat = (await this.ctx.storage.get("chat")) || [];
       this.hostId = (await this.ctx.storage.get("hostId")) || null;
@@ -1151,9 +1160,22 @@ export class Room extends DurableObject {
         if (i < 0 || i >= this.queue.length) return;
         const own = this.makersCanAdd() && a.maker && this.queue[i].addedById === a.id;
         if (!this.canEdit(a) && !own) return;
+        const removed = this.queue[i];
+        const wasCurrent = i === this.index && !!this.mediaKey() && (removed.videoId || removed.url || removed.ref) === (this.state.videoId || this.state.url || this.state.ref);
         this.queue.splice(i, 1);
-        // Keep "what's next" pointing at the right video.
-        if (i <= this.index) this.index -= 1;
+        if (wasCurrent) {
+          // Removing the video that's on: move on to the next one, or clear the player if it was the last.
+          if (i < this.queue.length) {
+            this.index = i;
+            const wasPlaying = this.state.playing;
+            await this.setVideo(this.queue[i]);
+            if (!wasPlaying) { this.state.playing = false; await this.save("state"); }
+          } else {
+            this.index = -1;
+            this.state = { kind: "youtube", videoId: null, url: null, ref: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
+            await this.save("state");
+          }
+        } else if (i <= this.index) this.index -= 1;
         await this.save("queue", "index");
         this.broadcast(this.snapshot());
         return;
