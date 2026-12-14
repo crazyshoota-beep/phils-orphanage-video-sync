@@ -920,8 +920,8 @@ function startRoom(code, name, color) {
             scRetry = setTimeout(() => { if (current === SCP && scStatus === "buffering") { dbg("soundcloud: blocked"); scStatus = "paused"; } }, 2500);
           }, 1500);
         } else {
-          scStatus = "paused"; scPendingSeek = 0;
-          if (start > 0.5) sc.seekTo(start * 1000);
+          // SoundCloud starts playing whenever it's moved, so while paused only remember the spot.
+          scStatus = "paused"; scPendingSeek = start;
         }
       };
       const opts = "&visual=true&hide_related=true&show_comments=false&show_reposts=false&auto_play=" + (playing ? "true" : "false");
@@ -934,11 +934,12 @@ function startRoom(code, name, color) {
         sc.bind(E.PLAY, () => {
           scStatus = "playing"; clearTimeout(scRetry);
           if (scPendingSeek > 0.5) { const t = scPendingSeek; scPendingSeek = 0; sc.seekTo(t * 1000); scClock.set(t, true); }
+          else if (scPendingSeek) { scPendingSeek = 0; }
           else scClock.set(scClock.get(), true);
           dbg("soundcloud: playing");
           notify(SCP, "playing");
         });
-        sc.bind(E.PAUSE, (e) => { scStatus = "paused"; scClock.set((e && e.currentPosition || 0) / 1000, false); notify(SCP, "paused"); });
+        sc.bind(E.PAUSE, (e) => { scStatus = "paused"; scClock.set(scPendingSeek > 0.5 ? scPendingSeek : (e && e.currentPosition || 0) / 1000, false); notify(SCP, "paused"); });
         sc.bind(E.FINISH, () => { scStatus = "ended"; scClock.set(scClock.get(), false); notify(SCP, "ended"); });
         sc.bind(E.PLAY_PROGRESS, (e) => scClock.set(e.currentPosition / 1000));
         sc.bind(E.ERROR, () => { if (current === SCP) toast("That SoundCloud track can't be played here."); });
@@ -951,7 +952,14 @@ function startRoom(code, name, color) {
     status: () => scStatus,
     duration: () => scDur,
     time: () => scClock.get(),
-    seek: (t) => { scClock.set(t); if (sc) sc.seekTo(t * 1000); },
+    // SoundCloud's player starts playing whenever it's moved - even while paused. So when it isn't playing,
+    // just remember the spot and jump there the moment it does play.
+    seek: (t) => {
+      scClock.set(t);
+      if (!sc) return;
+      if (scStatus === "playing") sc.seekTo(t * 1000);
+      else scPendingSeek = t;
+    },
     play: () => { if (sc) { if (scStatus !== "playing") scStatus = "buffering"; sc.play(); } },
     pause: () => { if (sc) sc.pause(); },
     stop: () => { if (sc) sc.pause(); scStatus = "idle"; },
