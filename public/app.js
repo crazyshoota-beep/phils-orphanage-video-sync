@@ -905,6 +905,8 @@ function startRoom(code, name, color) {
       // autoplay on when the room is playing, call it "starting" meanwhile (so we don't give up on it),
       // jump to the room's spot once it's actually playing, and nudge it once more if it hasn't started.
       clearTimeout(scRetry);
+      // Forget the previous track's position straight away, so the new track starting doesn't look like a slider jump.
+      scClock.set(start, false); lastCur = null;
       scAfterLoad = () => {
         if (scDur > 1 && start > scDur - 1) start = 0; // room's spot is past the end of this song: start it from the top
         scClock.set(start, false);
