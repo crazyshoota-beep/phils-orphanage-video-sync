@@ -1623,6 +1623,10 @@ function startRoom(code, name, color) {
   $("#copyLink").onclick = openShare;
   $("#emptyInvite").onclick = openShare;
   // Close when pressing anywhere else: any tap or click, a tap on the video (the page loses focus to it), or Esc.
+  // While the pop-up is open, an invisible shield covers the video so a click there only closes the pop-up.
+  const shield = document.createElement("div"); shield.className = "share-shield"; shield.hidden = true;
+  document.querySelector(".player-frame").appendChild(shield);
+  new MutationObserver(() => { shield.hidden = sharePop.hidden; }).observe(sharePop, { attributes: true, attributeFilter: ["hidden"] });
   const closeShare = () => { sharePop.hidden = true; };
   document.addEventListener("pointerdown", (e) => {
     if (sharePop.hidden || sharePop.contains(e.target) || e.target.closest("#copyLink, #emptyInvite")) return;
