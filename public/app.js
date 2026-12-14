@@ -1486,13 +1486,31 @@ function startRoom(code, name, color) {
   }
   $("#removedRejoin").onclick = () => location.reload();
 
-  // Chat stays pinned to the newest message unless you've scrolled up to read older ones.
-  let chatStick = true;
+  // Chat stays pinned to the newest message unless YOU scroll up to read older ones.
+  // Only real scrolling by the person (finger, wheel, scrollbar, keys) can unpin it - layout changes and
+  // bursts of messages arriving never do.
+  let chatStick = true, chatUserAt = -1e9;
   const chatLogEl = $("#chatLog");
+  const chatDown = document.createElement("button");
+  chatDown.type = "button"; chatDown.className = "chat-down"; chatDown.hidden = true; chatDown.title = "Back to the newest messages";
+  chatDown.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 16.5 5 9.5l1.4-1.4 5.6 5.6 5.6-5.6L19 9.5z"/></svg>';
+  chatLogEl.parentElement.style.position = "relative";
+  chatLogEl.insertAdjacentElement("afterend", chatDown);
+  const placeChatDown = () => {
+    const pane = chatLogEl.parentElement.getBoundingClientRect(), log = chatLogEl.getBoundingClientRect();
+    chatDown.style.bottom = Math.max(8, pane.bottom - log.bottom + 10) + "px";
+  };
+  const setStick = (on) => { chatStick = on; chatDown.hidden = on; if (!on) placeChatDown(); };
   const chatToBottom = () => { if (chatStick) chatLogEl.scrollTop = chatLogEl.scrollHeight; };
+  chatDown.onclick = () => { setStick(true); chatLogEl.scrollTo({ top: chatLogEl.scrollHeight, behavior: "smooth" }); };
+  const userScrolling = () => { chatUserAt = performance.now(); };
+  for (const ev of ["wheel", "touchmove", "pointerdown", "keydown"]) chatLogEl.addEventListener(ev, userScrolling, { passive: true });
   chatLogEl.addEventListener("scroll", () => {
-    if (chatLogEl.clientHeight === 0) return; // hidden tab: don't change anything
-    chatStick = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 40;
+    if (chatLogEl.clientHeight === 0) return; // hidden tab
+    const atBottom = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 40;
+    if (atBottom) setStick(true);
+    else if (performance.now() - chatUserAt < 1500) setStick(false);
+    else chatToBottom(); // not the person scrolling: stay pinned
   }, { passive: true });
   // The box changes size while the page settles, when switching tabs or turning the phone: stay at the bottom.
   new ResizeObserver(() => chatToBottom()).observe(chatLogEl);

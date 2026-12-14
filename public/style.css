@@ -608,3 +608,7 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 /* Playlist cards never select text on long-press (any browser, any role) */
 .queue-list, .queue-list * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .queue-list li.draggable { touch-action: pan-y; }
+/* "Back to newest" arrow in the chat */
+.chat-down { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.15); background: rgba(30,30,30,0.92); color: var(--text); display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.5); padding: 0; }
+.chat-down svg { width: 20px; height: 20px; fill: currentColor; }
+.chat-down:hover { background: #2a2a2a; }
