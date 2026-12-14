@@ -1221,9 +1221,23 @@ function startRoom(code, name, color) {
         img = document.createElement("img");
         img.src = item.thumb; img.alt = ""; img.loading = "lazy"; img.draggable = false;
         img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"), { className: "file-thumb " + item.kind, textContent: item.kind === "vimeo" ? "V" : "♪" })); };
+      } else if (item.kind === "twitch" && /^channel:/.test(item.ref || "")) {
+        // Twitch's own live preview picture of the stream (refreshed every few minutes; grey "offline" image when not live).
+        const login = item.ref.slice(8).toLowerCase();
+        img = document.createElement("img");
+        img.src = `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(login)}-320x180.jpg?t=${Math.floor(Date.now() / 300000)}`;
+        img.alt = ""; img.loading = "lazy"; img.draggable = false;
+        img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"), { className: "file-thumb twitch", textContent: "◉" })); };
+      } else if (item.kind === "file") {
+        // Direct links: a simple video-frame or music picture instead of a bare symbol.
+        const audio = AUDIO_RE.test(item.url || "");
+        img = document.createElement("div"); img.className = "file-thumb direct" + (audio ? " audio" : "");
+        img.innerHTML = audio
+          ? '<svg viewBox="0 0 24 24"><path d="M9 17.5a2.5 2.5 0 1 1-2-2.45V5l11-2v10.5a2.5 2.5 0 1 1-2-2.45V6.4L9 7.7z"/></svg>'
+          : '<svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v2h2V7zm0 4v2h2v-2zm0 4v2h2v-2zm12-8v2h2V7zm0 4v2h2v-2zm0 4v2h2v-2zM10 9v6l5-3z"/></svg>';
       } else if (item.kind && item.kind !== "youtube") {
         img = document.createElement("div"); img.className = "file-thumb " + item.kind;
-        img.textContent = { vimeo: "V", soundcloud: "♪", twitch: "◉" }[item.kind] || (AUDIO_RE.test(item.url || "") ? "♪" : "▶");
+        img.textContent = { vimeo: "V", soundcloud: "♪", twitch: "◉" }[item.kind] || "▶";
       } else {
         img = document.createElement("img");
         img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`; img.alt = ""; img.loading = "lazy"; img.draggable = false;

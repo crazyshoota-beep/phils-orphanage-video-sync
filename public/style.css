@@ -623,3 +623,7 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 .queue-list li > div:not(.qa) { min-width: 0; overflow: hidden; }
 .queue-list .qt, .queue-list .qby, .drag-ghost .qt { overflow-wrap: anywhere; word-break: break-word; }
 .queue-list .qa { flex-shrink: 0; }
+/* Direct-link pictures in the playlist */
+.file-thumb.direct { display: grid; place-items: center; background: linear-gradient(135deg, #2b3340, #1a1f27); color: #cfd6e0; }
+.file-thumb.direct.audio { background: linear-gradient(135deg, #3a2b40, #1f1a27); color: #e3cfe8; }
+.file-thumb.direct svg { width: 26px; height: 26px; fill: currentColor; opacity: 0.9; }
