@@ -240,15 +240,6 @@ function makeName() {
 function initLanding() {
   $("#landing").hidden = false;
   $("#createRoom").addEventListener("click", async () => { await meReady; openCreate("temp"); });
-  $("#joinForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    let code = $("#joinCode").value.trim();
-    const m = code.match(/\/r\/([a-z0-9-]+)/i);
-    if (m) code = m[1];
-    code = code.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-    if (code.length < 3) return;
-    location.href = `/r/${code}`;
-  });
   loadChannels();
   document.querySelectorAll("#roomFilter button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll("#roomFilter button").forEach((x) => x.classList.toggle("on", x === b));
