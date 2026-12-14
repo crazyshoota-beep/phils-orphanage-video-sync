@@ -576,3 +576,5 @@ html, body { max-width: 100%; overflow-x: clip; }
 .tap-hint { position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%); z-index: 3; pointer-events: none; background: rgba(0,0,0,0.78); color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 14px; font-weight: 500; white-space: nowrap; }
 .dbg-box { position: fixed; left: 4px; right: 4px; top: 4px; max-height: 32vh; pointer-events: none; opacity: 0.9; overflow: auto; z-index: 999; margin: 0; background: rgba(0,0,0,0.88); color: #7fff7f; font: 11px/1.35 ui-monospace, monospace; padding: 6px 8px; border: 1px solid #3a3; border-radius: 6px; white-space: pre-wrap; }
 .dbg-box.small { max-height: 60px; }
+/* Pixel-art theme icons stay crisp when scaled */
+.theme-icon.pixel { image-rendering: pixelated; }

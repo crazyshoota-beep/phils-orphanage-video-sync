@@ -32,7 +32,7 @@ const COLORS = ["#c9b37e", "#c96a37", "#7fa35c", "#8fa8b8", "#b58bb0", "#d4d0be"
 // into /public/themes/<key>/ and referenced here.
 const THEMES = {
   orphanage: { label: "Phil's Orphanage", name: ["Phils", "Orphanage"], icon: "/logo.png", bg: "/background.jpg", accent: "#b4432b", accentHi: "#cc5436", fade: 0.55, roomFade: 0.16, font: "title" },
-  chickenhq: { label: "Chicken HQ", name: ["Chicken", "HQ"], icon: null, iconText: "🐔", bg: null, accent: "#ff8a00", accentHi: "#ffa53a", fade: 0.55, roomFade: 0.2, neon: true,
+  chickenhq: { label: "Int'l Chicken HQ", name: ["Int'l Chicken", "HQ"], icon: "/themes/chickenhq/icon.png", pixel: true, bg: "/themes/chickenhq/background.jpg", accent: "#ff8a00", accentHi: "#ffa53a", fade: 0.55, roomFade: 0.2, neon: true,
     bgCss: "radial-gradient(ellipse at 50% 20%, rgba(255,138,0,0.35), transparent 55%), radial-gradient(ellipse at 80% 90%, rgba(255,60,0,0.25), transparent 50%), linear-gradient(#1a0f05, #0b0704)" },
 };
 let roomThemeKey = null; // set while inside an official room that has its own theme
@@ -48,6 +48,7 @@ function applyTheme() {
   document.querySelectorAll(".tn2").forEach((e) => (e.textContent = t.name[1]));
   document.querySelectorAll(".tn-full").forEach((e) => (e.textContent = t.name.join(" ")));
   document.querySelectorAll(".theme-icon").forEach((img) => {
+    img.classList.toggle("pixel", !!t.pixel);
     if (t.icon) { img.src = t.icon; img.hidden = false; img.nextElementSibling && img.nextElementSibling.classList.contains("icon-text") && img.nextElementSibling.remove(); }
     else {
       img.hidden = true;

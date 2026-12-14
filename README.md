@@ -44,7 +44,7 @@ Watch YouTube together in synced rooms. It runs on a Cloudflare Worker, with one
 - **Saved rooms**: permanent rooms made by *room makers*. They're listed on the home page.
 - **Official rooms**: permanent rooms made by site admins, with their own theme.
 - **Site admins** are set by Discord username in `ADMIN_DISCORD` (src/index.js), or with an `ADMINS` variable in Cloudflare (comma-separated Discord usernames, or `user:name` for site-username accounts). Admins are wardens in every room and get an **Admin** tab on their profile, where they can make people room makers and delete rooms.
-- **Themes**: each device picks Phil's Orphanage or Chicken HQ (profile → Settings). Official rooms use the theme picked when they were created. Themes are defined in `THEMES` in public/app.js.
+- **Themes**: each device picks Phil's Orphanage or Int'l Chicken HQ (profile → Settings). Official rooms use the theme picked when they were created. Themes are defined in `THEMES` in public/app.js.
 
 ## Project layout
 ```
