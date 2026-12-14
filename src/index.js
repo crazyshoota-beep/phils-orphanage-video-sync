@@ -103,6 +103,10 @@ const OFFICIAL_ROOMS = [
   { code: "anime", name: "Anime", accent: "#ff5fc8" },
   { code: "entertainment", name: "Entertainment", accent: "#00d1b2" },
 ];
+// Built-in pictures for official rooms (used until a creator uploads their own in Edit room).
+const ROOM_ART = {
+  "rocket-league": { icon: "/rooms/rocket-league/icon.png", bg: "/rooms/rocket-league/bg.jpg" },
+};
 async function ensureOfficialRooms(env) {
   const reg = registry(env);
   const done = (await reg.flag("official-v1")) ? ["rocket-league", "youtube", "twitch", "age-of-empires", "world-of-warcraft", "anime"] : [];
@@ -378,7 +382,7 @@ export default {
       await ensureOfficialRooms(env);
       const list = Object.values(await registry(env).rooms());
       const infos = await Promise.all(list.map((r) => env.ROOMS.get(env.ROOMS.idFromName(r.code)).getInfo().catch(() => ({}))));
-      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30, icon: r.iconV ? `/api/img/${r.code}/icon?v=${r.iconV}` : null }));
+      const out = list.map((r, i) => ({ ...r, nowPlaying: infos[i].playing ? infos[i].title : null, viewers: infos[i].viewers || 0, name: infos[i].name || r.name, accent: infos[i].accent !== undefined ? infos[i].accent : r.accent, glow: infos[i].glow || r.glow || 30, icon: r.iconV ? `/api/img/${r.code}/icon?v=${r.iconV}` : (ROOM_ART[r.code] && r.type === "official" ? ROOM_ART[r.code].icon : null) }));
       const rank = (r) => { const i = OFFICIAL_ROOMS.findIndex((o) => o.code === r.code); return i === -1 ? 999 : i; };
       out.sort((a, b) => {
         if (a.type !== b.type) return a.type === "official" ? -1 : 1;
@@ -892,8 +896,8 @@ export class Room extends DurableObject {
       theme: this.theme,
       accent: this.accent,
       glow: this.glow,
-      icon: this.iconV && this.code ? `/api/img/${this.code}/icon?v=${this.iconV}` : null,
-      bg: this.bgV && this.code ? `/api/img/${this.code}/bg?v=${this.bgV}` : null,
+      icon: this.iconV && this.code ? `/api/img/${this.code}/icon?v=${this.iconV}` : (this.type === "official" && ROOM_ART[this.code] ? ROOM_ART[this.code].icon : null),
+      bg: this.bgV && this.code ? `/api/img/${this.code}/bg?v=${this.bgV}` : (this.type === "official" && ROOM_ART[this.code] ? ROOM_ART[this.code].bg : null),
       serverTime: Date.now(),
       debug: this.debugOn(),
     };
