@@ -605,3 +605,6 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 .queue-list .q-play, .drag-ghost .q-play { margin-top: auto; font-size: 22px; line-height: 1; padding: 0 0 0 4px; color: var(--dim); }
 .queue-list .q-play:hover { color: var(--accent-hi); }
 .share-shield { position: fixed; inset: 0; z-index: 8; background: transparent; cursor: default; }
+/* Playlist cards never select text on long-press (any browser, any role) */
+.queue-list, .queue-list * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.queue-list li.draggable { touch-action: pan-y; }

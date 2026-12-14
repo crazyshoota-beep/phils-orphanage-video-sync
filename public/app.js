@@ -1135,7 +1135,8 @@ function startRoom(code, name, color) {
         li.classList.add("draggable");
         // The whole card can be picked up too: with a mouse once it moves a little,
         // on a phone with a short press-and-hold (so normal swiping still scrolls the list).
-        li.addEventListener("contextmenu", (e) => { if (e.pointerType !== "mouse") e.preventDefault(); });
+        li.addEventListener("contextmenu", (e) => e.preventDefault());
+        li.addEventListener("selectstart", (e) => e.preventDefault());
         li.addEventListener("pointerdown", (e) => {
           if (e.button !== 0 || e.target.closest("button")) return;
           const sx = e.clientX, sy = e.clientY, touch = e.pointerType !== "mouse";
