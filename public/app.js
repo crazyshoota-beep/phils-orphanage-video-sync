@@ -1275,7 +1275,18 @@ function startRoom(code, name, color) {
     if (open) { const t = document.querySelector('.tab[data-tab="chat"]'); if (t && !t.classList.contains("active")) t.click(); }
   };
   const ROLE_LABEL = { warden: "warden", admin: "admin", mod: "mod", temp: "in charge" };
+  let myLastRole;
   function renderUsers() {
+    // Tell this person straight away when their role changes.
+    const mine = users.find((u) => u.id === myId);
+    const role = mine ? mine.role || "" : undefined;
+    if (myLastRole !== undefined && role !== undefined && role !== myLastRole) {
+      if (role === "mod") toast("You're now a mod: you can control playback.");
+      else if (role === "warden") toast("You're now the warden of this room.");
+      else if (role === "temp") toast("You're in charge of playback for now.");
+      else if (myLastRole === "mod") toast("You're no longer a mod.");
+    }
+    if (role !== undefined) myLastRole = role;
     const ul = $("#userList");
     ul.innerHTML = "";
     $("#userCount").textContent = users.length; $("#userCountMini").textContent = users.length;
