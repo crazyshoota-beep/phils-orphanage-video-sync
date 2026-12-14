@@ -1079,6 +1079,12 @@ function startRoom(code, name, color) {
   // Called by either player when its state changes.
   function onMediaState(st) {
     dbg(`media ${st}${suppressed() ? " (suppressed)" : ""}`);
+    // Some players (SoundCloud) say "paused" a moment before "finished" at the end of a track. A pause in the
+    // last second isn't someone pressing Pause - let the "finished" that follows move the playlist on.
+    if (st === "paused" && current && current.duration) {
+      const d = current.duration();
+      if (d > 1 && current.time() >= d - 1.2) { dbg("pause at the very end: waiting for finish"); return; }
+    }
     const prev = lastStatus;
     lastStatus = st;
     if (st === "ended") { send({ type: "ended", key: mediaKey(state), position: current ? current.time() : undefined }); return; }
