@@ -557,7 +557,7 @@ function startRoom(code, name, color) {
   let state = null, queue = [], hostId = null, settings = {}, users = [];
   let clockOffset = 0, bestRtt = Infinity;
   let loadedId = null;
-  let suppressUntil = 0, lastSent = 0, playTries = 0;
+  let suppressUntil = 0, lastSent = 0, playTries = 0, pastEndKey = null;
   let lastCur = null, lastPoll = performance.now();
 
   const serverNow = () => Date.now() + clockOffset;
@@ -805,6 +805,7 @@ function startRoom(code, name, color) {
       else { ytEndPeek(false); ytPlayer.loadVideoById({ videoId: st.videoId, startSeconds: start }); ytStartPeek(start); }
     },
     status: () => (!ytReadyFlag ? "idle" : ytPeek ? "paused" : YT_STATE()[ytPlayer.getPlayerState()] || "idle"),
+    duration: () => { try { return ytReadyFlag ? ytPlayer.getDuration() || 0 : 0; } catch { return 0; } },
     time: () => (!ytReadyFlag ? 0 : ytPeek ? ytPeek.at : ytPlayer.getCurrentTime() || 0),
     seek: (t) => { if (!ytReadyFlag) return; if (ytPeek) ytPeek.at = t; ytPlayer.seekTo(t, true); },
     play: () => { if (ytReadyFlag) { ytEndPeek(false); ytPlayAt = performance.now(); ytPlayer.playVideo(); } },
@@ -815,6 +816,7 @@ function startRoom(code, name, color) {
   let fileWaiting = false;
   const FILEP = {
     ready: () => true,
+    duration: () => (isFinite(fileEl.duration) ? fileEl.duration : 0),
     load(st, start, playing) {
       fileEl.src = st.url;
       fileEl.currentTime = 0;
@@ -893,7 +895,7 @@ function startRoom(code, name, color) {
   };
 
   // SoundCloud
-  let sc = null, scStatus = "idle", scAfterLoad = null, scPendingSeek = 0, scRetry = null;
+  let sc = null, scStatus = "idle", scAfterLoad = null, scPendingSeek = 0, scRetry = null, scDur = 0;
   const scClock = makeClock();
   const SCP = {
     ready: () => true,
@@ -904,6 +906,7 @@ function startRoom(code, name, color) {
       // jump to the room's spot once it's actually playing, and nudge it once more if it hasn't started.
       clearTimeout(scRetry);
       scAfterLoad = () => {
+        if (scDur > 1 && start > scDur - 1) start = 0; // room's spot is past the end of this song: start it from the top
         scClock.set(start, false);
         if (playing) {
           scStatus = "buffering"; scPendingSeek = start;
@@ -925,7 +928,7 @@ function startRoom(code, name, color) {
         f.src = "https://w.soundcloud.com/player/?url=" + encodeURIComponent(st.ref) + opts;
         sc = SC.Widget(f);
         const E = SC.Widget.Events;
-        sc.bind(E.READY, () => { if (scAfterLoad) scAfterLoad(); });
+        sc.bind(E.READY, () => { sc.getDuration((d) => { scDur = (d || 0) / 1000; }); if (scAfterLoad) scAfterLoad(); });
         sc.bind(E.PLAY, () => {
           scStatus = "playing"; clearTimeout(scRetry);
           if (scPendingSeek > 0.5) { const t = scPendingSeek; scPendingSeek = 0; sc.seekTo(t * 1000); scClock.set(t, true); }
@@ -939,10 +942,12 @@ function startRoom(code, name, color) {
         sc.bind(E.ERROR, () => { if (current === SCP) toast("That SoundCloud track can't be played here."); });
       } else {
         scStatus = playing ? "buffering" : "paused";
-        sc.load(st.ref, { visual: true, hide_related: true, show_comments: false, auto_play: !!playing, callback: () => scAfterLoad && scAfterLoad() });
+        scDur = 0;
+        sc.load(st.ref, { visual: true, hide_related: true, show_comments: false, auto_play: !!playing, callback: () => { sc.getDuration((d) => { scDur = (d || 0) / 1000; }); if (scAfterLoad) scAfterLoad(); } });
       }
     },
     status: () => scStatus,
+    duration: () => scDur,
     time: () => scClock.get(),
     seek: (t) => { scClock.set(t); if (sc) sc.seekTo(t * 1000); },
     play: () => { if (sc) { if (scStatus !== "playing") scStatus = "buffering"; sc.play(); } },
@@ -1032,6 +1037,13 @@ function startRoom(code, name, color) {
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
+    // The room's spot can't be past the end of the video/song. If it is (e.g. the room's clock ran on while
+    // nobody was watching), treat it as finished instead of trying to play beyond the end.
+    const dur = P.duration ? P.duration() : 0;
+    if (dur > 1 && !isLive(state) && exp > dur + 1) {
+      if (state.playing && pastEndKey !== key) { pastEndKey = key; dbg(`room spot ${exp.toFixed(1)} is past the end (${dur.toFixed(1)})`); send({ type: "ended", key, position: dur }); }
+      return;
+    }
     // A video sitting at its end can't go any further: don't keep seeking it towards a time past the end.
     const atEnd = st === "ended" && exp >= cur - 0.5;
     if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
@@ -1135,7 +1147,7 @@ function startRoom(code, name, color) {
     $("#npTitle").textContent = has ? state.title || mediaKey(state) : "Nothing playing";
     $("#btnPlayPause").disabled = !has || !canControl();
     $("#btnPlayPause").textContent = has && state.playing && (localPlaying() || isLive(state)) ? "Pause" : "Play";
-    $("#btnNext").disabled = !canControl() || !(curIndex + 1 < queue.length || (settings.loopPlaylist && queue.length > 1));
+    $("#btnNext").disabled = !canControl() || !mediaKey(state); // always skippable when something's on
     for (const [id, on] of [["#btnLoopVideo", settings.loopVideo], ["#btnLoopPlaylist", settings.loopPlaylist]]) {
       $(id).classList.toggle("on", !!on);
       $(id).disabled = !canControl();
@@ -1150,8 +1162,15 @@ function startRoom(code, name, color) {
     $("#btnPip").hidden = !(state && state.kind === "file" && !AUDIO_RE.test(state.url || "") && document.pictureInPictureEnabled);
   }
 
-  function renderQueue() {
+  let dragActive = false, queueSig = "";
+  function renderQueue(forceDraw = false) {
     const ol = $("#queueList");
+    // Never redraw while a card is being dragged (it would pull the card out from under you), and don't
+    // redraw when nothing in the list has changed (a redraw between press and release eats the click).
+    if (dragActive) return;
+    const sig = JSON.stringify([queue.map((q) => [q.videoId || q.url || q.ref, q.title, q.thumb || "", q.addedBy || ""]), curIndex, canEdit(), canControl(), !!(me && me.isMaker), myId]);
+    if (!forceDraw && sig === queueSig && ol.children.length === queue.length) return;
+    queueSig = sig;
     ol.innerHTML = "";
     $("#queueCount").textContent = queue.length ? queue.length : "";
     $("#queueEmpty").hidden = queue.length > 0;
@@ -1196,7 +1215,11 @@ function startRoom(code, name, color) {
         });
       }
       let img;
-      if (item.kind && item.kind !== "youtube") {
+      if (item.thumb) {
+        img = document.createElement("img");
+        img.src = item.thumb; img.alt = ""; img.loading = "lazy"; img.draggable = false;
+        img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"), { className: "file-thumb " + item.kind, textContent: item.kind === "vimeo" ? "V" : "♪" })); };
+      } else if (item.kind && item.kind !== "youtube") {
         img = document.createElement("div"); img.className = "file-thumb " + item.kind;
         img.textContent = { vimeo: "V", soundcloud: "♪", twitch: "◉" }[item.kind] || (AUDIO_RE.test(item.url || "") ? "♪" : "▶");
       } else {
@@ -1247,6 +1270,7 @@ function startRoom(code, name, color) {
     li.classList.add("drag-slot");
     items.forEach((x) => { x.classList.add("shifting"); });
     document.body.classList.add("dragging-card");
+    dragActive = true;
     let to = from, lastX = e.clientX, tilt = 0;
     const move = (ev) => {
       const x = ev.clientX - grabX, y = ev.clientY - grabY;
@@ -1278,9 +1302,11 @@ function startRoom(code, name, color) {
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", up);
       // Drop: the card glides into its new slot, then the list redraws.
-      const target = li.getBoundingClientRect();
       ghost.classList.add("dropping"); ghost.classList.remove("up");
-      ghost.style.transform = `translate(${target.left - r0.left}px, ${target.top - r0.top}px) rotate(0deg)`;
+      if (li.isConnected) {
+        const target = li.getBoundingClientRect();
+        ghost.style.transform = `translate(${target.left - r0.left}px, ${target.top - r0.top}px) rotate(0deg)`;
+      } else ghost.style.opacity = "0"; // list changed underneath: just fade out where it is
       setTimeout(() => {
         ghost.remove();
         document.body.classList.remove("dragging-card");
@@ -1292,7 +1318,8 @@ function startRoom(code, name, color) {
           else if (from > curIndex && to <= curIndex) curIndex += 1;
           send({ type: "queue_move", from, to });
         }
-        renderQueue();
+        dragActive = false;
+        renderQueue(true);
       }, 170);
     };
     document.addEventListener("pointermove", move);

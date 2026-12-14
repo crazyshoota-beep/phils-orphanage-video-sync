@@ -612,3 +612,14 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 .chat-down { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.15); background: rgba(30,30,30,0.92); color: var(--text); display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,0.5); padding: 0; }
 .chat-down svg { width: 20px; height: 20px; fill: currentColor; }
 .chat-down:hover { background: #2a2a2a; }
+/* Chat scrollbar: thin and dark like the playlist's */
+.chat-log { scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+.chat-log::-webkit-scrollbar { width: 8px; }
+.chat-log::-webkit-scrollbar-track { background: transparent; }
+.chat-log::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 4px; }
+/* Debug log: small box in the bottom-left corner so it doesn't cover the playlist or buttons */
+.dbg-box { top: auto !important; bottom: 6px !important; left: 6px !important; right: auto !important; width: min(440px, 70vw); max-height: 22vh !important; font-size: 10.5px !important; opacity: 0.8 !important; }
+/* A long unbroken title (e.g. a random link) must never push the play/remove buttons off the card */
+.queue-list li > div:not(.qa) { min-width: 0; overflow: hidden; }
+.queue-list .qt, .queue-list .qby, .drag-ghost .qt { overflow-wrap: anywhere; word-break: break-word; }
+.queue-list .qa { flex-shrink: 0; }

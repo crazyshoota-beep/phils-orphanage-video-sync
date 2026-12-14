@@ -103,6 +103,19 @@ const OFFICIAL_ROOMS = [
   { code: "anime", name: "Anime", accent: "#ff5fc8" },
   { code: "entertainment", name: "Entertainment", accent: "#00d1b2" },
 ];
+// Name for a direct link: the file's own name if it's a real name ("Holiday video.mp4"),
+// otherwise "Direct link: website" (most direct links are long random codes).
+function directTitle(u) {
+  let file = "";
+  try { file = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || ""); } catch {}
+  const base = file.replace(/\.(mp4|webm|mov|m4v|mkv|mp3|wav|ogg|oga|m4a|aac|flac|opus)$/i, "");
+  const hasExt = base !== file;
+  const looksLikeName = hasExt && base.length >= 2 && base.length <= 60 && /[a-z]{3}/i.test(base) &&
+    !/^[A-Za-z0-9_-]{20,}$/.test(base) && (base.match(/\d/g) || []).length < base.length / 2;
+  const host = u.hostname.replace(/^www\./, "");
+  return looksLikeName ? base.replace(/[_+]+/g, " ").trim().slice(0, 120) : `Direct link: ${host}`;
+}
+
 // Built-in pictures for official rooms (used until a creator uploads their own in Edit room).
 const ROOM_ART = {
   youtube: { icon: "/rooms/youtube/icon.png", bg: "/rooms/youtube/bg.jpg" },
@@ -918,6 +931,16 @@ export class Room extends DurableObject {
       debug: this.debugOn(),
     };
   }
+  // Drop anyone whose device stopped checking in (closed tab, phone switched app or lost signal)
+  // so "who's in charge" and the room-closing timer react within about half a minute, not minutes.
+  async sweepStale(except) {
+    const now = Date.now();
+    for (const s of this.ctx.getWebSockets()) {
+      if (s === except) continue;
+      const b = s.deserializeAttachment();
+      if (b && b.id && !b.kicked && b.seen && now - b.seen > 30000) await this.left(s);
+    }
+  }
   // Playback debug log (turned on by anyone opening the room with ?debug=1, lasts an hour).
   debugOn() { return !!this.dbgAt && Date.now() - this.dbgAt < 24 * 3600e3; } // lasts 24h from the last ?debug=1
   async getDebug() {
@@ -987,12 +1010,45 @@ export class Room extends DurableObject {
     return st.ref ? `${st.kind}:${st.ref}` : null;
   }
   async oembedTitle(endpoint) {
+    const info = await this.oembed(endpoint);
+    return info ? info.title : null;
+  }
+  // Title and preview picture (just its web address - nothing is copied or stored but the link).
+  async oembed(endpoint) {
     try {
       const r = await fetch(endpoint, { headers: { "User-Agent": "Mozilla/5.0 PhilsOrphanageVideoSync" } });
       if (!r.ok) return null;
       const j = await r.json();
-      return typeof j.title === "string" ? j.title.slice(0, 200) : null;
+      const title = typeof j.title === "string" ? j.title.slice(0, 200) : null;
+      const thumb = typeof j.thumbnail_url === "string" && /^https:\/\//.test(j.thumbnail_url) ? j.thumbnail_url.slice(0, 500) : null;
+      return { title, thumb };
     } catch { return null; }
+  }
+  // Older SoundCloud/Vimeo playlist items were saved without a picture: look them up once.
+  async backfillThumbs() {
+    if (this.thumbsChecked) return;
+    this.thumbsChecked = true;
+    let changed = false;
+    for (const q of this.queue) {
+      // Tidy the names of direct links added before "Direct link: website" existed.
+      if (q.kind === "file" && !q.named && q.url) {
+        q.named = true;
+        try { const t = directTitle(new URL(q.url)); if (t !== q.title) { q.title = t; changed = true; } } catch {}
+      }
+    }
+    if (this.state.kind === "file" && this.state.url) {
+      const cur = this.queue.find((q) => q.url === this.state.url);
+      if (cur && cur.title !== this.state.title) { this.state.title = cur.title; await this.save("state"); changed = true; }
+    }
+    for (const q of this.queue.slice(0, 40)) {
+      if (q.thumb || q.thumbTried || (q.kind !== "vimeo" && q.kind !== "soundcloud")) continue;
+      q.thumbTried = true;
+      const ep = q.kind === "vimeo" ? `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(q.ref)}` : `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(q.ref)}`;
+      const info = await this.oembed(ep);
+      if (info && info.thumb) { q.thumb = info.thumb; changed = true; }
+    }
+    await this.save("queue");
+    if (changed) this.broadcast(this.snapshot());
   }
   async setVideo(item) {
     this.state = {
@@ -1035,19 +1091,16 @@ export class Room extends DurableObject {
       const now = Date.now();
       if (a.id) ws.serializeAttachment({ ...a, seen: now });
       this.send(ws, { type: "pong", t: msg.t, serverTime: now });
-      // Drop anyone whose device stopped checking in (closed tab, phone switched app or lost signal)
-      // so "who's in charge" and the room-closing timer react within about half a minute, not minutes.
-      for (const s of this.ctx.getWebSockets()) {
-        if (s === ws) continue;
-        const b = s.deserializeAttachment();
-        if (b && b.id && !b.kicked && b.seen && now - b.seen > 30000) await this.left(s);
-      }
+      await this.sweepStale(ws);
       return;
     }
     if (msg.type === "leave") return this.left(ws);
 
     if (msg.type === "hello") {
       if (!a.uid) return;
+      this.backfillThumbs().catch(() => {});
+      // Clear out anyone who silently vanished before working out who's here and where playback is.
+      await this.sweepStale(ws);
       if (this.closed) {
         ws.serializeAttachment({ ...a, kicked: true });
         this.send(ws, { type: "closed" });
@@ -1136,13 +1189,13 @@ export class Room extends DurableObject {
         if (kind === "vimeo") {
           const ref = String(msg.ref || "");
           if (!/^https:\/\/vimeo\.com\/\d+(\/[0-9a-f]+)?$/.test(ref)) return this.send(ws, { type: "error", text: "That Vimeo link doesn't look right." });
-          const title = (await this.oembedTitle(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(ref)}`)) || "Vimeo video";
-          item = { kind, ref, title, addedBy: a.name, addedById: a.id };
+          const info = await this.oembed(`https://vimeo.com/api/oembed.json?url=${encodeURIComponent(ref)}`);
+          item = { kind, ref, title: (info && info.title) || "Vimeo video", thumb: info && info.thumb, addedBy: a.name, addedById: a.id };
         } else if (kind === "soundcloud") {
           const ref = String(msg.ref || "");
           if (!/^https:\/\/soundcloud\.com\/[^\s?#]+$/.test(ref) || ref.length > 500) return this.send(ws, { type: "error", text: "That SoundCloud link doesn't look right." });
-          const title = (await this.oembedTitle(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(ref)}`)) || "SoundCloud track";
-          item = { kind, ref, title, addedBy: a.name, addedById: a.id };
+          const info = await this.oembed(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(ref)}`);
+          item = { kind, ref, title: (info && info.title) || "SoundCloud track", thumb: info && info.thumb, addedBy: a.name, addedById: a.id };
         } else if (kind === "twitch") {
           const ref = String(msg.ref || "");
           const m = ref.match(/^(channel:[a-z0-9_]{3,25}|video:\d{1,15})$/);
@@ -1155,8 +1208,7 @@ export class Room extends DurableObject {
           let u;
           try { u = new URL(url); } catch {}
           if (!u || !/^https?:$/.test(u.protocol) || url.length > 2048) return this.send(ws, { type: "error", text: "That link doesn't look right." });
-          const file = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "").slice(0, 200);
-          item = { kind: "file", url, title: file || u.hostname, addedBy: a.name, addedById: a.id };
+          item = { kind: "file", url, title: directTitle(u), addedBy: a.name, addedById: a.id };
         } else {
           const videoId = String(msg.videoId || "");
           if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return this.send(ws, { type: "error", text: "That isn't a YouTube video." });
@@ -1279,6 +1331,8 @@ export class Room extends DurableObject {
         }
         let nextIndex = this.index + 1;
         if (nextIndex >= this.queue.length && this.settings.loopPlaylist && this.queue.length) nextIndex = 0;
+        // Pressing Skip on the last item goes round to the first (with only one item it just finishes it).
+        if (msg.type === "next" && nextIndex >= this.queue.length && this.queue.length > 1) nextIndex = 0;
         const item = this.queue[nextIndex];
         if (item) {
           this.index = nextIndex;
@@ -1433,9 +1487,12 @@ export class Room extends DurableObject {
       this.ctx.storage.put("tempId", null);
       // Room is empty: pause so it doesn't "keep playing" while nobody is here.
       if (this.state.playing) {
-        this.state.position = this.currentPosition();
-        this.state.playing = false;
-        this.state.updatedAt = Date.now();
+        // Freeze where it was when the last person was last seen, not when we noticed they'd gone.
+        const until = a.seen ? Math.min(Date.now(), a.seen + 10000) : Date.now();
+        const st = this.state;
+        st.position = Math.max(0, st.position + ((until - st.updatedAt) / 1000) * (st.rate || 1));
+        st.playing = false;
+        st.updatedAt = Date.now();
         await this.save("state");
       }
       await this.checkTempRoom(); // empty everyday room: start its 5-minute countdown
