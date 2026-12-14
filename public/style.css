@@ -641,3 +641,6 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
   .room-head .room-icon { width: 24px; height: 24px; border-radius: 6px; margin-right: 8px; }
   .room-head .room-type { font-size: 10.5px; padding: 2px 7px; }
 }
+/* Chat never scrolls sideways: long words/links wrap onto the next line */
+.chat-log { overflow-x: hidden; }
+.chat-log li, .chat-log li * { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
