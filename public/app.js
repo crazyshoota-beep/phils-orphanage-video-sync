@@ -1623,16 +1623,16 @@ function startRoom(code, name, color) {
   $("#copyLink").onclick = openShare;
   $("#emptyInvite").onclick = openShare;
   // Close when pressing anywhere else: any tap or click, a tap on the video (the page loses focus to it), or Esc.
-  // While the pop-up is open, an invisible shield covers the video so a click there only closes the pop-up.
+  // While the pop-up is open, an invisible backdrop covers the whole page (video included):
+  // the first click anywhere outside the pop-up only closes it and doesn't press what's underneath.
   const shield = document.createElement("div"); shield.className = "share-shield"; shield.hidden = true;
-  document.querySelector(".player-frame").appendChild(shield);
+  document.body.appendChild(shield);
   new MutationObserver(() => { shield.hidden = sharePop.hidden; }).observe(sharePop, { attributes: true, attributeFilter: ["hidden"] });
   const closeShare = () => { sharePop.hidden = true; };
-  document.addEventListener("pointerdown", (e) => {
-    if (sharePop.hidden || sharePop.contains(e.target) || e.target.closest("#copyLink, #emptyInvite")) return;
-    closeShare();
-  }, true);
-  window.addEventListener("blur", () => { setTimeout(() => { if (!sharePop.hidden && document.activeElement && document.activeElement.tagName === "IFRAME") closeShare(); }, 0); });
+  const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
+  shield.addEventListener("pointerdown", swallow);
+  shield.addEventListener("touchstart", swallow, { passive: false });
+  shield.addEventListener("click", (e) => { swallow(e); closeShare(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sharePop.hidden) closeShare(); });
   $("#shareLink").addEventListener("focus", (e) => e.target.select());
   $("#shareCopy").onclick = async () => {
