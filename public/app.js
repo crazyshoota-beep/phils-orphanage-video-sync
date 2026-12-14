@@ -621,7 +621,17 @@ function startRoom(code, name, color) {
     if (m.type !== "ping" && m.type !== "dbg" && m.type !== "debug_on") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
   }
-  setInterval(() => send({ type: "ping", t: Date.now() }), 15000);
+  // Check in every 10s. The timer runs in a tiny worker because browsers slow down timers in background tabs,
+  // and a tab left in the background must not get dropped from the room.
+  const pingNow = () => send({ type: "ping", t: Date.now() });
+  try {
+    const tick = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 10000);"], { type: "text/javascript" })));
+    tick.onmessage = pingNow;
+  } catch { setInterval(pingNow, 10000); }
+  // Tell the room straight away when this page goes (tab closed, navigated away, browser closed).
+  window.addEventListener("pagehide", () => {
+    try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "leave" })); ws.close(1000, "left"); } } catch {}
+  });
 
   function handle(m) {
     switch (m.type) {
@@ -990,6 +1000,9 @@ function startRoom(code, name, color) {
       lastCur = null;
       return;
     }
+    // A YouTube player that hasn't finished starting up (e.g. a tab sitting in the background) can't be
+    // steered yet: leave it alone instead of retrying every couple of seconds.
+    if (P === YTP && !ytReadyFlag) return;
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
@@ -1023,12 +1036,25 @@ function startRoom(code, name, color) {
     if (st === "ended") { send({ type: "ended", key: mediaKey(state), position: current ? current.time() : undefined }); return; }
     if (!mediaKey(state) || suppressed() || !current) return;
     const cur = current.time();
+    // Someone who can't control playback tapped play on the video itself: stop it the moment it starts
+    // loading (before it actually plays) and put it back on the room's spot.
+    if (!canControl() && !state.playing && (st === "buffering" || st === "playing")) {
+      suppress(); current.pause(); current.seek(state.position);
+      noControlToast();
+      return;
+    }
     if (st === "playing" && !state.playing) userAction("play", cur);
     else if (st === "paused" && state.playing && prev === "playing") userAction("pause", cur);
   }
 
+  let noControlAt = -1e9;
+  function noControlToast() {
+    if (performance.now() - noControlAt < 4000) return; // once is enough, not on every tap
+    noControlAt = performance.now();
+    toast("Only the warden, mods or whoever's in charge can control playback.");
+  }
   function userAction(type, position) {
-    if (!canControl()) { toast("Only the warden, mods or whoever's in charge can control playback."); applyState(true); return; }
+    if (!canControl()) { noControlToast(); applyState(true); return; }
     lastSent = performance.now();
     // Update locally right away so the drift loop doesn't fight the user.
     state = { ...state, position, updatedAt: serverNow(), playing: type === "play" ? true : type === "pause" ? false : state.playing };

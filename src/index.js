@@ -1032,8 +1032,19 @@ export class Room extends DurableObject {
     // The debug switch must survive the room going to sleep between messages.
     if (this.dbgAt === undefined) this.dbgAt = (await this.ctx.storage.get("dbgAt")) || 0;
     if (msg.type === "ping") {
-      return this.send(ws, { type: "pong", t: msg.t, serverTime: Date.now() });
+      const now = Date.now();
+      if (a.id) ws.serializeAttachment({ ...a, seen: now });
+      this.send(ws, { type: "pong", t: msg.t, serverTime: now });
+      // Drop anyone whose device stopped checking in (closed tab, phone switched app or lost signal)
+      // so "who's in charge" and the room-closing timer react within about half a minute, not minutes.
+      for (const s of this.ctx.getWebSockets()) {
+        if (s === ws) continue;
+        const b = s.deserializeAttachment();
+        if (b && b.id && !b.kicked && b.seen && now - b.seen > 30000) await this.left(s);
+      }
+      return;
     }
+    if (msg.type === "leave") return this.left(ws);
 
     if (msg.type === "hello") {
       if (!a.uid) return;
@@ -1051,7 +1062,7 @@ export class Room extends DurableObject {
       }
       const id = a.uid, name = a.name || "Orphan", color = a.color || "#c9b37e";
       const wasPresent = this.users().some((u) => u.id === id);
-      ws.serializeAttachment({ ...a, id });
+      ws.serializeAttachment({ ...a, id, seen: Date.now() });
       this.send(ws, { type: "welcome", you: id, chat: this.chat });
       if (!wasPresent) this.system(`${name} wandered in.`);
       await this.ensureHost();
