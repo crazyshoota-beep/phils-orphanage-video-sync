@@ -1649,9 +1649,30 @@ function startRoom(code, name, color) {
     if (/^https?:\/\/\S+$/i.test(s)) return { kind: "file", url: s };
     return null;
   }
-  function addVideo(mode) {
+  // Temporary video-file links (e.g. YouTube's googlevideo.com addresses) stop working after a few hours
+  // and often only work on the device that got them.
+  function isTemporaryLink(url) {
+    try {
+      const u = new URL(url);
+      if (/(^|\.)googlevideo\.com$/i.test(u.hostname)) return true;
+      const q = u.searchParams;
+      return ["expire", "expires", "Expires", "X-Amz-Expires", "exp"].some((k) => q.has(k)) || q.has("Signature") || q.has("X-Amz-Signature");
+    } catch { return false; }
+  }
+  async function addVideo(mode) {
     const media = parseMedia($("#urlInput").value);
     if (!media) return toast("Paste a YouTube, Vimeo, SoundCloud or Twitch link, or a direct link to a media file.");
+    if (media.kind === "file" && isTemporaryLink(media.url)) {
+      const yt = /googlevideo\.com/i.test(media.url);
+      const ok = await askBox(
+        "This is a temporary link",
+        yt
+          ? "That's a YouTube video-file link. It stops working after a few hours and often only works on the device that copied it, so others may not be able to watch. Use the normal YouTube link instead: the address bar (youtube.com/watch?v=…) or the Share button under the video."
+          : "That link has an expiry time built in. It will probably stop working after a few hours, and others may not be able to play it.",
+        "Add anyway"
+      );
+      if (!ok) return;
+    }
     send({ type: mode, ...media });
     $("#urlInput").value = "";
     toast(mode === "load" ? "Playing now." : "Added to the playlist.");
