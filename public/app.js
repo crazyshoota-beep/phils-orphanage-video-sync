@@ -1138,15 +1138,28 @@ function startRoom(code, name, color) {
     const rects = items.map((x) => x.getBoundingClientRect());
     const gap = items.length > 1 ? rects[1].top - rects[0].bottom : 6;
     const slot = rects[from].height + gap;
-    const startY = e.clientY;
-    let to = from;
-    li.classList.add("lifted");
-    items.forEach((x) => { if (x !== li) x.classList.add("shifting"); });
+    const r0 = rects[from];
+    const grabX = e.clientX - r0.left, grabY = e.clientY - r0.top;
+    const scroll0 = ol.scrollTop;
+    // A floating copy of the card follows the pointer anywhere on the page.
+    const ghost = li.cloneNode(true);
+    ghost.classList.add("drag-ghost");
+    ghost.classList.remove("now");
+    Object.assign(ghost.style, { width: r0.width + "px", height: r0.height + "px", left: r0.left + "px", top: r0.top + "px" });
+    document.body.append(ghost);
+    requestAnimationFrame(() => ghost.classList.add("up"));
+    // The card's spot in the list becomes an empty slot that slides to where it will land.
+    li.classList.add("drag-slot");
+    items.forEach((x) => { x.classList.add("shifting"); });
+    document.body.classList.add("dragging-card");
+    let to = from, lastX = e.clientX, tilt = 0;
     const move = (ev) => {
-      const dy = ev.clientY - startY;
-      li.style.transform = `translateY(${dy}px) scale(1.03)`;
-      // Where would the card's centre land?
-      const centre = rects[from].top + rects[from].height / 2 + dy;
+      const x = ev.clientX - grabX, y = ev.clientY - grabY;
+      // Lean a little in the direction of movement, like picking up a real card.
+      tilt = Math.max(-6, Math.min(6, tilt * 0.7 + (ev.clientX - lastX) * 0.6));
+      lastX = ev.clientX;
+      ghost.style.transform = `translate(${x - r0.left}px, ${y - r0.top}px) rotate(${tilt}deg)`;
+      const centre = y + r0.height / 2 + (ol.scrollTop - scroll0);
       to = from;
       for (let i = 0; i < rects.length; i++) {
         if (i === from) continue;
@@ -1154,14 +1167,13 @@ function startRoom(code, name, color) {
         if (i > from && centre > mid) to = Math.max(to, i);
         if (i < from && centre < mid) to = Math.min(to, i);
       }
-      items.forEach((x, i) => {
-        if (x === li) return;
+      items.forEach((it, i) => {
         let shift = 0;
-        if (from < to && i > from && i <= to) shift = -slot;
-        if (from > to && i < from && i >= to) shift = slot;
-        x.style.transform = shift ? `translateY(${shift}px)` : "";
+        if (it === li) shift = (to - from) * slot;
+        else if (from < to && i > from && i <= to) shift = -slot;
+        else if (from > to && i < from && i >= to) shift = slot;
+        it.style.transform = shift ? `translateY(${shift}px)` : "";
       });
-      // Scroll the list a bit when dragging near its edges
       const box = ol.getBoundingClientRect();
       if (ev.clientY < box.top + 30) ol.scrollTop -= 8;
       else if (ev.clientY > box.bottom - 30) ol.scrollTop += 8;
@@ -1170,16 +1182,23 @@ function startRoom(code, name, color) {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", up);
-      if (to !== from) {
-        // Update straight away so it doesn't jump back while the server confirms.
-        const [moved] = queue.splice(from, 1);
-        queue.splice(to, 0, moved);
-        if (curIndex === from) curIndex = to;
-        else if (from < curIndex && to >= curIndex) curIndex -= 1;
-        else if (from > curIndex && to <= curIndex) curIndex += 1;
-        send({ type: "queue_move", from, to });
-      }
-      renderQueue();
+      // Drop: the card glides into its new slot, then the list redraws.
+      const target = li.getBoundingClientRect();
+      ghost.classList.add("dropping"); ghost.classList.remove("up");
+      ghost.style.transform = `translate(${target.left - r0.left}px, ${target.top - r0.top}px) rotate(0deg)`;
+      setTimeout(() => {
+        ghost.remove();
+        document.body.classList.remove("dragging-card");
+        if (to !== from) {
+          const [moved] = queue.splice(from, 1);
+          queue.splice(to, 0, moved);
+          if (curIndex === from) curIndex = to;
+          else if (from < curIndex && to >= curIndex) curIndex -= 1;
+          else if (from > curIndex && to <= curIndex) curIndex += 1;
+          send({ type: "queue_move", from, to });
+        }
+        renderQueue();
+      }, 170);
     };
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", up);
