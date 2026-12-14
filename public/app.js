@@ -893,36 +893,59 @@ function startRoom(code, name, color) {
   };
 
   // SoundCloud
-  let sc = null, scStatus = "idle", scAfterLoad = null;
+  let sc = null, scStatus = "idle", scAfterLoad = null, scPendingSeek = 0, scRetry = null;
   const scClock = makeClock();
   const SCP = {
     ready: () => true,
     async load(st, start, playing) {
       await loadScript("https://w.soundcloud.com/player/api.js");
+      // SoundCloud ignores "play" and "jump to" until the track has really loaded, so: load it with its own
+      // autoplay on when the room is playing, call it "starting" meanwhile (so we don't give up on it),
+      // jump to the room's spot once it's actually playing, and nudge it once more if it hasn't started.
+      clearTimeout(scRetry);
       scAfterLoad = () => {
-        sc.seekTo(start * 1000); scClock.set(start, false); scStatus = "paused";
-        if (playing) sc.play();
+        scClock.set(start, false);
+        if (playing) {
+          scStatus = "buffering"; scPendingSeek = start;
+          sc.play();
+          scRetry = setTimeout(() => {
+            if (current !== SCP || scStatus === "playing" || !state || !state.playing) return;
+            dbg("soundcloud: nudge play"); sc.play();
+            // Still nothing (phone blocked it)? Stop saying "starting" so the tap-to-start hint can show.
+            scRetry = setTimeout(() => { if (current === SCP && scStatus === "buffering") { dbg("soundcloud: blocked"); scStatus = "paused"; } }, 2500);
+          }, 1500);
+        } else {
+          scStatus = "paused"; scPendingSeek = 0;
+          if (start > 0.5) sc.seekTo(start * 1000);
+        }
       };
-      const opts = "&visual=true&hide_related=true&show_comments=false&show_reposts=false&auto_play=false";
+      const opts = "&visual=true&hide_related=true&show_comments=false&show_reposts=false&auto_play=" + (playing ? "true" : "false");
       if (!sc) {
         const f = $("#scFrame");
         f.src = "https://w.soundcloud.com/player/?url=" + encodeURIComponent(st.ref) + opts;
         sc = SC.Widget(f);
         const E = SC.Widget.Events;
         sc.bind(E.READY, () => { if (scAfterLoad) scAfterLoad(); });
-        sc.bind(E.PLAY, () => { scStatus = "playing"; scClock.set(scClock.get(), true); notify(SCP, "playing"); });
+        sc.bind(E.PLAY, () => {
+          scStatus = "playing"; clearTimeout(scRetry);
+          if (scPendingSeek > 0.5) { const t = scPendingSeek; scPendingSeek = 0; sc.seekTo(t * 1000); scClock.set(t, true); }
+          else scClock.set(scClock.get(), true);
+          dbg("soundcloud: playing");
+          notify(SCP, "playing");
+        });
         sc.bind(E.PAUSE, (e) => { scStatus = "paused"; scClock.set((e && e.currentPosition || 0) / 1000, false); notify(SCP, "paused"); });
         sc.bind(E.FINISH, () => { scStatus = "ended"; scClock.set(scClock.get(), false); notify(SCP, "ended"); });
         sc.bind(E.PLAY_PROGRESS, (e) => scClock.set(e.currentPosition / 1000));
         sc.bind(E.ERROR, () => { if (current === SCP) toast("That SoundCloud track can't be played here."); });
       } else {
-        sc.load(st.ref, { visual: true, hide_related: true, show_comments: false, auto_play: false, callback: () => scAfterLoad && scAfterLoad() });
+        scStatus = playing ? "buffering" : "paused";
+        sc.load(st.ref, { visual: true, hide_related: true, show_comments: false, auto_play: !!playing, callback: () => scAfterLoad && scAfterLoad() });
       }
     },
     status: () => scStatus,
     time: () => scClock.get(),
     seek: (t) => { scClock.set(t); if (sc) sc.seekTo(t * 1000); },
-    play: () => { if (sc) sc.play(); },
+    play: () => { if (sc) { if (scStatus !== "playing") scStatus = "buffering"; sc.play(); } },
     pause: () => { if (sc) sc.pause(); },
     stop: () => { if (sc) sc.pause(); scStatus = "idle"; },
   };
