@@ -1622,7 +1622,14 @@ function startRoom(code, name, color) {
   };
   $("#copyLink").onclick = openShare;
   $("#emptyInvite").onclick = openShare;
-  document.addEventListener("click", (e) => { if (!sharePop.hidden && !sharePop.contains(e.target)) sharePop.hidden = true; });
+  // Close when pressing anywhere else: any tap or click, a tap on the video (the page loses focus to it), or Esc.
+  const closeShare = () => { sharePop.hidden = true; };
+  document.addEventListener("pointerdown", (e) => {
+    if (sharePop.hidden || sharePop.contains(e.target) || e.target.closest("#copyLink, #emptyInvite")) return;
+    closeShare();
+  }, true);
+  window.addEventListener("blur", () => { setTimeout(() => { if (!sharePop.hidden && document.activeElement && document.activeElement.tagName === "IFRAME") closeShare(); }, 0); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sharePop.hidden) closeShare(); });
   $("#shareLink").addEventListener("focus", (e) => e.target.select());
   $("#shareCopy").onclick = async () => {
     try { await navigator.clipboard.writeText(link); }
