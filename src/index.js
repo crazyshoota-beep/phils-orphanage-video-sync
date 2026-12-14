@@ -919,7 +919,7 @@ export class Room extends DurableObject {
     };
   }
   // Playback debug log (turned on by anyone opening the room with ?debug=1, lasts an hour).
-  debugOn() { return !!this.dbgAt && Date.now() - this.dbgAt < 3600e3; }
+  debugOn() { return !!this.dbgAt && Date.now() - this.dbgAt < 24 * 3600e3; } // lasts 24h from the last ?debug=1
   async getDebug() {
     const log = this.dbgLog || (await this.ctx.storage.get("dbgLog")) || [];
     return log.join("\n");
@@ -1080,7 +1080,13 @@ export class Room extends DurableObject {
         const was = this.debugOn();
         this.dbgAt = Date.now();
         await this.ctx.storage.put("dbgAt", this.dbgAt);
-        if (!was) { this.dbgLog = []; await this.ctx.storage.put("dbgLog", []); this.broadcast(this.snapshot()); }
+        if (!was) {
+          // Keep what was already logged; just mark where the new session starts.
+          if (!this.dbgLog) this.dbgLog = (await this.ctx.storage.get("dbgLog")) || [];
+          this.dbgLog.push(`----- logging on (${new Date().toISOString()}) by ${a.name} -----`);
+          await this.ctx.storage.put("dbgLog", this.dbgLog);
+          this.broadcast(this.snapshot());
+        }
         return;
       }
       case "dbg": {
