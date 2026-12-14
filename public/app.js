@@ -628,6 +628,7 @@ function startRoom(code, name, color) {
     const tick = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 10000);"], { type: "text/javascript" })));
     tick.onmessage = pingNow;
   } catch { setInterval(pingNow, 10000); }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { lastCur = null; applyState(true); } });
   // Tell the room straight away when this page goes (tab closed, navigated away, browser closed).
   window.addEventListener("pagehide", () => {
     try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "leave" })); ws.close(1000, "left"); } } catch {}
@@ -718,7 +719,7 @@ function startRoom(code, name, color) {
   let ytPlayAt = 0, ytAutoMuted = false;
   // Taps inside the YouTube frame can't be seen directly, but the page loses focus to the frame.
   // We grab focus back each time so every tap shows up. Pauses only count if someone tapped the video.
-  let ytTapAt = -1e9, lastResyncAt = -1e9;
+  let ytTapAt = -1e9, lastResyncAt = -1e9, preResyncPos = null;
   const focusSink = document.createElement("div"); focusSink.tabIndex = -1; focusSink.setAttribute("aria-hidden", "true");
   focusSink.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;outline:none;";
   document.body.appendChild(focusSink);
@@ -1000,6 +1001,8 @@ function startRoom(code, name, color) {
       lastCur = null;
       return;
     }
+    // A tab in the background doesn't steer its player (it catches up the moment it's shown again).
+    if (document.hidden && !force) return;
     // A YouTube player that hasn't finished starting up (e.g. a tab sitting in the background) can't be
     // steered yet: leave it alone instead of retrying every couple of seconds.
     if (P === YTP && !ytReadyFlag) return;
@@ -1010,7 +1013,7 @@ function startRoom(code, name, color) {
     const atEnd = st === "ended" && exp >= cur - 0.5;
     if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       dbg(`resync seek ${cur.toFixed(1)} -> ${exp.toFixed(1)}`);
-      lastResyncAt = performance.now();
+      lastResyncAt = performance.now(); preResyncPos = cur;
       suppress();
       P.seek(exp);
       lastCur = exp;
@@ -1072,16 +1075,21 @@ function startRoom(code, name, color) {
     const st = current.status();
     const cur = current.time();
     const advancing = st === "playing";
-    if (!isLive(state) && lastCur !== null && !suppressed() && now - lastSent > 800) {
+    // While a just-made jump is settling (suppressed) only a big move can be a person dragging the slider;
+    // small wobbles then are the player settling. Outside that, any move counts.
+    const settling = suppressed();
+    if (!isLive(state) && lastCur !== null && now - lastSent > 800) {
       const jump = cur - lastCur - (advancing ? dt : 0);
-      const thr = advancing ? 1.5 : 0.5; // when paused, any slider move counts
+      const thr = settling ? 5 : advancing ? 1.5 : 0.5; // when paused, any slider move counts
       if (Math.abs(jump) > thr && Math.abs(cur - expected()) > thr) {
         lastCur = cur;
         // Only a real slider drag counts: someone must have touched the video recently.
         // Otherwise it's the player jumping by itself (e.g. a phone undoing a resync) - never broadcast that.
         // Also trust it when this player is working normally (not blocked, not just resynced by us):
         // the phantom jumps only ever came from a phone undoing a resync while its playback was blocked.
-        const healthy = playTries === 0 && $("#tapHint").hidden && !ytAutoMuted && now - lastResyncAt > 4000;
+        // A phone undoing our resync jumps back to exactly where it was just before it - only that is suspicious.
+        const undoingResync = preResyncPos !== null && now - lastResyncAt < 4000 && Math.abs(cur - preResyncPos) < 1.5;
+        const healthy = playTries === 0 && $("#tapHint").hidden && !ytAutoMuted && !undoingResync;
         if (now - ytTapAt < 8000 || healthy || document.pictureInPictureElement) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
         dbg(`ignored untouched jump to ${cur.toFixed(1)}`);
       }
