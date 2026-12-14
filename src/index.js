@@ -105,6 +105,7 @@ const OFFICIAL_ROOMS = [
 ];
 // Built-in pictures for official rooms (used until a creator uploads their own in Edit room).
 const ROOM_ART = {
+  youtube: { icon: "/rooms/youtube/icon.png", bg: "/rooms/youtube/bg.jpg" },
   twitch: { icon: "/rooms/twitch/icon.png", bg: "/rooms/twitch/bg.jpg" },
   "rocket-league": { icon: "/rooms/rocket-league/icon.png", bg: "/rooms/rocket-league/bg.jpg" },
 };
