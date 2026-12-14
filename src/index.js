@@ -749,7 +749,8 @@ export class Room extends DurableObject {
           else { this.queue.unshift({ kind: st.kind || "youtube", videoId: st.videoId || null, url: st.url || null, ref: st.ref || null, title: st.title, addedBy: "" }); this.index = 0; }
         }
       }
-      this.tempId = null; // stand-in controller when no warden/mod is online (not saved)
+      // Stand-in controller when no warden/mod is online. Saved, so it survives the room going to sleep.
+      this.tempId = (await this.ctx.storage.get("tempId")) || null;
       this.chat = (await this.ctx.storage.get("chat")) || [];
       this.hostId = (await this.ctx.storage.get("hostId")) || null;
       this.settings = (await this.ctx.storage.get("settings")) || { hostOnly: false };
@@ -972,6 +973,7 @@ export class Room extends DurableObject {
     if (!staffOn && list.length) next = list.some((u) => u.id === this.tempId) ? this.tempId : list[0].id;
     if (next !== this.tempId) {
       this.tempId = next;
+      this.ctx.storage.put("tempId", next);
       const who = list.find((u) => u.id === next);
       if (who) this.system(`No warden or mods online, so ${who.name} is in charge of playback for now.`);
       return true;
@@ -1027,6 +1029,8 @@ export class Room extends DurableObject {
     if (!msg || typeof msg.type !== "string") return;
     const a = ws.deserializeAttachment() || {};
 
+    // The debug switch must survive the room going to sleep between messages.
+    if (this.dbgAt === undefined) this.dbgAt = (await this.ctx.storage.get("dbgAt")) || 0;
     if (msg.type === "ping") {
       return this.send(ws, { type: "pong", t: msg.t, serverTime: Date.now() });
     }
@@ -1064,6 +1068,7 @@ export class Room extends DurableObject {
       case "debug_on": {
         const was = this.debugOn();
         this.dbgAt = Date.now();
+        await this.ctx.storage.put("dbgAt", this.dbgAt);
         if (!was) { this.dbgLog = []; await this.ctx.storage.put("dbgLog", []); this.broadcast(this.snapshot()); }
         return;
       }
@@ -1408,6 +1413,7 @@ export class Room extends DurableObject {
     const others = this.users().filter((u) => u.id !== a.id);
     if (!others.length) {
       this.tempId = null;
+      this.ctx.storage.put("tempId", null);
       // Room is empty: pause so it doesn't "keep playing" while nobody is here.
       if (this.state.playing) {
         this.state.position = this.currentPosition();

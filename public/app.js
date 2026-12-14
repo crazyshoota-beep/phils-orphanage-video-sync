@@ -708,7 +708,10 @@ function startRoom(code, name, color) {
   let ytPlayAt = 0, ytAutoMuted = false;
   // Taps inside the YouTube frame can't be seen directly, but the page loses focus to the frame.
   // We grab focus back each time so every tap shows up. Pauses only count if someone tapped the video.
-  let ytTapAt = -1e9;
+  let ytTapAt = -1e9, lastResyncAt = -1e9;
+  const focusSink = document.createElement("div"); focusSink.tabIndex = -1; focusSink.setAttribute("aria-hidden", "true");
+  focusSink.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;outline:none;";
+  document.body.appendChild(focusSink);
   // Touches on the built-in video player (direct links) count as touching the video too.
   document.addEventListener("pointerdown", (e) => { if (e.target.closest && e.target.closest(".player-frame")) ytTapAt = performance.now(); }, true);
   window.addEventListener("blur", () => {
@@ -716,7 +719,8 @@ function startRoom(code, name, color) {
       const f = document.activeElement;
       if (f && f.tagName === "IFRAME" && f.closest && f.closest(".player-frame")) {
         ytTapAt = performance.now();
-        setTimeout(() => { try { if (document.activeElement === f) window.focus(); } catch {} }, 300);
+        // Take focus back into the page (window.focus() alone doesn't do it on phones), so the next tap shows up too.
+        setTimeout(() => { try { if (document.activeElement === f) { focusSink.focus({ preventScroll: true }); } } catch {} }, 300);
       }
     }, 0);
   });
@@ -993,6 +997,7 @@ function startRoom(code, name, color) {
     const atEnd = st === "ended" && exp >= cur - 0.5;
     if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       dbg(`resync seek ${cur.toFixed(1)} -> ${exp.toFixed(1)}`);
+      lastResyncAt = performance.now();
       suppress();
       P.seek(exp);
       lastCur = exp;
@@ -1048,7 +1053,10 @@ function startRoom(code, name, color) {
         lastCur = cur;
         // Only a real slider drag counts: someone must have touched the video recently.
         // Otherwise it's the player jumping by itself (e.g. a phone undoing a resync) - never broadcast that.
-        if (now - ytTapAt < 8000 || document.pictureInPictureElement) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
+        // Also trust it when this player is working normally (not blocked, not just resynced by us):
+        // the phantom jumps only ever came from a phone undoing a resync while its playback was blocked.
+        const healthy = playTries === 0 && $("#tapHint").hidden && !ytAutoMuted && now - lastResyncAt > 4000;
+        if (now - ytTapAt < 8000 || healthy || document.pictureInPictureElement) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
         dbg(`ignored untouched jump to ${cur.toFixed(1)}`);
       }
     }
@@ -1451,9 +1459,20 @@ function startRoom(code, name, color) {
   }
   $("#removedRejoin").onclick = () => location.reload();
 
+  // Chat stays pinned to the newest message unless you've scrolled up to read older ones.
+  let chatStick = true;
+  const chatLogEl = $("#chatLog");
+  const chatToBottom = () => { if (chatStick) chatLogEl.scrollTop = chatLogEl.scrollHeight; };
+  chatLogEl.addEventListener("scroll", () => {
+    if (chatLogEl.clientHeight === 0) return; // hidden tab: don't change anything
+    chatStick = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 40;
+  }, { passive: true });
+  // The box changes size while the page settles, when switching tabs or turning the phone: stay at the bottom.
+  new ResizeObserver(() => chatToBottom()).observe(chatLogEl);
+  window.addEventListener("load", () => setTimeout(chatToBottom, 50));
   function addChat(m) {
-    const log = $("#chatLog");
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const log = chatLogEl;
+    const atBottom = chatStick;
     const li = document.createElement("li");
     if (m.system) {
       li.className = "sys"; li.textContent = m.text;
@@ -1465,7 +1484,7 @@ function startRoom(code, name, color) {
     }
     log.appendChild(li);
     while (log.children.length > 200) log.firstChild.remove();
-    if (atBottom) log.scrollTop = log.scrollHeight;
+    if (atBottom) { log.scrollTop = log.scrollHeight; requestAnimationFrame(chatToBottom); }
   }
 
   let toastTimer;
@@ -1622,17 +1641,27 @@ function startRoom(code, name, color) {
   };
   $("#copyLink").onclick = openShare;
   $("#emptyInvite").onclick = openShare;
-  // Close when pressing anywhere else: any tap or click, a tap on the video (the page loses focus to it), or Esc.
-  // While the pop-up is open, an invisible backdrop covers the whole page (video included):
-  // the first click anywhere outside the pop-up only closes it and doesn't press what's underneath.
+  // While the pop-up is open, an invisible cover sits over the whole page (video included).
+  // A tap or click anywhere outside the pop-up only closes it - nothing underneath gets pressed.
   const shield = document.createElement("div"); shield.className = "share-shield"; shield.hidden = true;
   document.body.appendChild(shield);
-  new MutationObserver(() => { shield.hidden = sharePop.hidden; }).observe(sharePop, { attributes: true, attributeFilter: ["hidden"] });
+  let shieldTimer = null;
+  new MutationObserver(() => {
+    if (!sharePop.hidden) { clearTimeout(shieldTimer); shield.hidden = false; }
+    else if (!shieldTimer) shield.hidden = true;
+  }).observe(sharePop, { attributes: true, attributeFilter: ["hidden"] });
   const closeShare = () => { sharePop.hidden = true; };
-  const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
-  shield.addEventListener("pointerdown", swallow);
-  shield.addEventListener("touchstart", swallow, { passive: false });
-  shield.addEventListener("click", (e) => { swallow(e); closeShare(); });
+  const closeFromCover = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (sharePop.hidden) return;
+    // Keep the cover up a moment so the phone's follow-up click lands on it, not on what's underneath.
+    clearTimeout(shieldTimer);
+    shieldTimer = setTimeout(() => { shieldTimer = null; if (sharePop.hidden) shield.hidden = true; }, 350);
+    sharePop.hidden = true;
+  };
+  shield.addEventListener("pointerup", closeFromCover);
+  shield.addEventListener("touchend", closeFromCover, { passive: false });
+  shield.addEventListener("click", closeFromCover);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !sharePop.hidden) closeShare(); });
   $("#shareLink").addEventListener("focus", (e) => e.target.select());
   $("#shareCopy").onclick = async () => {
