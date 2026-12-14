@@ -627,3 +627,17 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 .file-thumb.direct { display: grid; place-items: center; background: linear-gradient(135deg, #2b3340, #1a1f27); color: #cfd6e0; }
 .file-thumb.direct.audio { background: linear-gradient(135deg, #3a2b40, #1f1a27); color: #e3cfe8; }
 .file-thumb.direct svg { width: 26px; height: 26px; fill: currentColor; opacity: 0.9; }
+/* Room header above the video: which room you're in, big and clear */
+.room-head { display: flex; align-items: center; gap: 12px; min-height: 34px; margin: 0 0 10px; }
+.room-head .room-name { display: flex !important; align-items: center; margin: 0; color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: 0.2px; min-width: 0; }
+.room-head .room-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.room-head .room-icon { width: 34px; height: 34px; border-radius: 8px; margin-right: 10px; flex: none; }
+.room-head .room-type { display: block !important; margin: 0; font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.14); color: var(--faint); white-space: nowrap; }
+.room-head .room-type:empty { display: none !important; }
+.room-head .room-type.official { color: var(--accent-hi); border-color: var(--accent-hi); }
+@media (max-width: 760px) {
+  .room-head { min-height: 0; margin: 0; padding: 6px 10px; gap: 8px; }
+  .room-head .room-name { font-size: 14.5px; }
+  .room-head .room-icon { width: 24px; height: 24px; border-radius: 6px; margin-right: 8px; }
+  .room-head .room-type { font-size: 10.5px; padding: 2px 7px; }
+}

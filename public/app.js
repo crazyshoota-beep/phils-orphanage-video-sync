@@ -1521,7 +1521,8 @@ function startRoom(code, name, color) {
     if (!wn.hidden) wn.textContent = isTop() ? "You're the warden. This room closes 5 minutes after you and all mods leave." : "You're the last mod here. This room closes 5 minutes after you leave.";
     if (pendingName && isTop() && !roomName) { send({ type: "rename_room", name: pendingName }); pendingName = null; history.replaceState(null, "", location.pathname); }
     const note = $("#roomTypeNote");
-    note.textContent = roomType === "temp" ? "Temporary room · closes 5 min after the warden and mods leave" : roomType === "official" ? "Official room" : "Permanent room";
+    note.textContent = roomType === "temp" ? "Everyday room" : roomType === "official" ? "Official room" : "Permanent room";
+    note.title = roomType === "temp" ? "Closes 5 minutes after the warden and mods leave" : roomType === "official" ? "One of the site's official rooms" : "Stays open until its warden deletes it";
     note.className = "room-type " + roomType;
     $("#roomCode").textContent = roomName || "Unnamed room";
     document.title = `${roomName || code} · Phils Orphanage Video Sync`;
