@@ -1141,8 +1141,16 @@ function startRoom(code, name, color) {
         // A phone undoing our resync jumps back to exactly where it was just before it - only that is suspicious.
         const undoingResync = preResyncPos !== null && now - lastResyncAt < 4000 && Math.abs(cur - preResyncPos) < 1.5;
         const healthy = playTries === 0 && $("#tapHint").hidden && !ytAutoMuted && !undoingResync;
-        if (now - ytTapAt < 8000 || healthy || document.pictureInPictureElement) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
-        dbg(`ignored untouched jump to ${cur.toFixed(1)}`);
+        // A snap straight back to where it was just before we moved it is the player undoing our move
+        // (phones do this with paused YouTube videos) - never pass that on, even right after a tap.
+        if (!undoingResync && (now - ytTapAt < 8000 || healthy || document.pictureInPictureElement)) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
+        dbg(undoingResync ? `ignored snap-back to ${cur.toFixed(1)} (player undoing a resync)` : `ignored untouched jump to ${cur.toFixed(1)}`);
+        if (undoingResync) {
+          // Put it straight back on the room's spot and keep watching for further snap-backs.
+          const exp = expected();
+          suppress(); current.seek(exp); lastCur = exp; lastResyncAt = now;
+          return;
+        }
       }
     }
     lastCur = cur;
