@@ -646,6 +646,7 @@ function startRoom(code, name, color) {
       }
       case "welcome":
         myId = m.you;
+        myCid = m.cid || null;
         if (DEBUG) send({ type: "debug_on" });
         pendingName = new URLSearchParams(location.search).get("name");
         $("#chatLog").innerHTML = "";
@@ -674,6 +675,10 @@ function startRoom(code, name, color) {
         if (bestRtt === Infinity) clockOffset = m.serverTime - Date.now();
         renderQueue(); renderNowPlaying(); renderUsers();
         applyState(true);
+        onScreenState(m.screen || null);
+        break;
+      case "rtc":
+        onRtc(m.from, m.data);
         break;
       case "users":
         users = m.users; hostId = m.hostId; ownerId = m.ownerId; bans = m.bans || [];
@@ -697,6 +702,7 @@ function startRoom(code, name, color) {
         break;
       case "error":
         toast(m.text);
+        if (/sharing their screen/.test(m.text || "") && localStream && !(screenInfo && screenInfo.cid === myCid)) stopLocal();
         break;
     }
   }
@@ -1411,6 +1417,7 @@ function startRoom(code, name, color) {
   const ROLE_LABEL = { warden: "warden", admin: "admin", mod: "mod", temp: "in charge" };
   let myLastRole;
   function renderUsers() {
+    if (typeof updateScreenBtn === "function") try { updateScreenBtn(); } catch {}
     // Tell this person straight away when their role changes.
     const mine = users.find((u) => u.id === myId);
     const role = mine ? mine.role || "" : undefined;
@@ -1826,6 +1833,157 @@ function startRoom(code, name, color) {
   };
   $("#btnNext").onclick = () => send({ type: "next" });
   $("#btnResync").onclick = () => applyState(true);
+
+  // ---- Share screen ----
+  // The person sharing sends their screen straight to each viewer (WebRTC). The room's server only
+  // passes the set-up messages along. Viewers ask to watch; the sharer answers each one.
+  const RTC_CFG = { iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }] };
+  const canShareScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !matchMedia("(pointer: coarse)").matches;
+  const screenVid = $("#screenVid");
+  let myCid = null, screenInfo = null, localStream = null;
+  const sendPeers = new Map(); // sharer side: viewer cid -> RTCPeerConnection
+  let viewPc = null, viewFrom = null, viewAskTimer = null, viewCands = [];
+
+  function updateScreenBtn() {
+    const b = $("#btnScreen");
+    const mine = !!screenInfo && screenInfo.cid === myCid;
+    if (mine) { b.hidden = false; b.textContent = "■ Stop sharing"; b.classList.add("on"); return; }
+    b.classList.remove("on");
+    if (screenInfo) { b.hidden = !canControl(); b.textContent = "■ Stop screen share"; return; }
+    b.hidden = !(canShareScreen && canControl());
+    b.textContent = "🖥 Share screen";
+  }
+  function onScreenState(sc) {
+    screenInfo = sc;
+    const mine = !!sc && sc.cid === myCid;
+    $("#screenWrap").hidden = !sc;
+    document.body.classList.toggle("screen-on", !!sc);
+    if (!mine && localStream) stopLocal();
+    if (!sc) { closeViewer(); screenVid.srcObject = null; $("#screenUnmute").hidden = true; }
+    else if (mine) {
+      $("#screenWho").textContent = "You're sharing your screen";
+      $("#screenStatus").textContent = "";
+      if (screenVid.srcObject !== localStream) { screenVid.srcObject = localStream; screenVid.muted = true; screenVid.play().catch(() => {}); }
+    } else {
+      $("#screenWho").textContent = `${sc.name} is sharing their screen`;
+      if (viewFrom !== sc.cid) { closeViewer(); askToWatch(sc.cid); }
+    }
+    if (sc && current) { try { current.pause(); } catch {} }
+    if (sc) $("#npTitle").textContent = mine ? "📺 You're sharing your screen" : `📺 ${sc.name}'s screen`;
+    else renderNowPlaying();
+    updateScreenBtn();
+  }
+
+  async function startShare() {
+    if (localStream) return;
+    try {
+      localStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true });
+    } catch (e) { localStream = null; return; } // cancelled
+    const vt = localStream.getVideoTracks()[0];
+    if (vt) { try { vt.contentHint = "motion"; } catch {} vt.addEventListener("ended", () => stopShare()); }
+    if (!localStream.getAudioTracks().length) toast("Sharing without sound. To include sound, share a browser tab and tick “Share tab audio”.");
+    dbg("screen share started");
+    send({ type: "screen_start" });
+  }
+  function stopShare() {
+    if (screenInfo && screenInfo.cid === myCid) send({ type: "screen_stop" });
+    stopLocal();
+  }
+  function stopLocal() {
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+    for (const pc of sendPeers.values()) { try { pc.close(); } catch {} }
+    sendPeers.clear();
+  }
+  $("#btnScreen").onclick = () => {
+    if (screenInfo && screenInfo.cid === myCid) return stopShare();
+    if (screenInfo) return send({ type: "screen_stop" });
+    startShare();
+  };
+  $("#screenFull").onclick = () => {
+    const el = $("#screenWrap");
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else (el.requestFullscreen ? el.requestFullscreen() : screenVid.webkitEnterFullscreen ? screenVid.webkitEnterFullscreen() : null);
+  };
+  $("#screenUnmute").onclick = () => { screenVid.muted = false; screenVid.play().catch(() => {}); $("#screenUnmute").hidden = true; };
+
+  // Viewer: ask the sharer for the picture, and keep asking until it arrives.
+  function askToWatch(cid) {
+    viewFrom = cid;
+    $("#screenStatus").textContent = "connecting…";
+    const ask = () => { if (viewFrom === cid && !(viewPc && viewPc.connectionState === "connected")) send({ type: "rtc", to: cid, data: { want: true } }); };
+    ask();
+    clearInterval(viewAskTimer);
+    viewAskTimer = setInterval(ask, 6000);
+  }
+  function closeViewer() {
+    clearInterval(viewAskTimer); viewAskTimer = null;
+    if (viewPc) { try { viewPc.close(); } catch {} }
+    viewPc = null; viewFrom = null; viewCands = [];
+  }
+  function playScreen() {
+    screenVid.muted = false;
+    screenVid.play().catch(() => { screenVid.muted = true; screenVid.play().catch(() => {}); $("#screenUnmute").hidden = false; });
+  }
+
+  async function onRtc(from, data) {
+    if (!data) return;
+    // --- I'm sharing: a viewer wants the picture, or answers my offer ---
+    if (localStream && screenInfo && screenInfo.cid === myCid) {
+      if (data.want) {
+        const old = sendPeers.get(from);
+        if (old) { try { old.close(); } catch {} }
+        const pc = new RTCPeerConnection(RTC_CFG);
+        sendPeers.set(from, pc);
+        pc.onicecandidate = (e) => { if (e.candidate) send({ type: "rtc", to: from, data: { cand: e.candidate.toJSON() } }); };
+        pc.onconnectionstatechange = () => {
+          dbg(`screen -> viewer ${from}: ${pc.connectionState}`);
+          if (["failed", "closed"].includes(pc.connectionState) && sendPeers.get(from) === pc) { sendPeers.delete(from); try { pc.close(); } catch {} }
+        };
+        for (const t of localStream.getTracks()) {
+          const sender = pc.addTrack(t, localStream);
+          if (t.kind === "video") {
+            try { const prm = sender.getParameters(); prm.encodings = [{ ...(prm.encodings && prm.encodings[0]), maxBitrate: 4500000 }]; sender.setParameters(prm).catch(() => {}); } catch {}
+          }
+        }
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        send({ type: "rtc", to: from, data: { sdp: pc.localDescription.toJSON() } });
+      } else if (data.sdp && data.sdp.type === "answer") {
+        const pc = sendPeers.get(from);
+        if (pc && pc.signalingState === "have-local-offer") await pc.setRemoteDescription(data.sdp).catch((e) => dbg("answer failed " + e.name));
+      } else if (data.cand) {
+        const pc = sendPeers.get(from);
+        if (pc) pc.addIceCandidate(data.cand).catch(() => {});
+      }
+      return;
+    }
+    // --- I'm watching ---
+    if (!screenInfo || from !== screenInfo.cid) return;
+    if (data.sdp && data.sdp.type === "offer") {
+      if (viewPc) { try { viewPc.close(); } catch {} }
+      const pc = new RTCPeerConnection(RTC_CFG);
+      viewPc = pc; viewFrom = from;
+      pc.onicecandidate = (e) => { if (e.candidate) send({ type: "rtc", to: from, data: { cand: e.candidate.toJSON() } }); };
+      pc.ontrack = (e) => {
+        if (screenVid.srcObject !== e.streams[0]) { screenVid.srcObject = e.streams[0]; playScreen(); }
+      };
+      pc.onconnectionstatechange = () => {
+        const st = pc.connectionState;
+        dbg(`screen view: ${st}`);
+        if (viewPc !== pc) return;
+        $("#screenStatus").textContent = st === "connected" ? "" : st === "failed" ? "couldn't connect, retrying…" : "connecting…";
+        if (st === "failed") { try { pc.close(); } catch {} viewPc = null; setTimeout(() => { if (screenInfo && screenInfo.cid === from && !viewPc) send({ type: "rtc", to: from, data: { want: true } }); }, 1500); }
+      };
+      await pc.setRemoteDescription(data.sdp);
+      for (const c of viewCands.splice(0)) pc.addIceCandidate(c).catch(() => {});
+      const ans = await pc.createAnswer();
+      await pc.setLocalDescription(ans);
+      send({ type: "rtc", to: from, data: { sdp: pc.localDescription.toJSON() } });
+    } else if (data.cand) {
+      if (viewPc && viewPc.remoteDescription) viewPc.addIceCandidate(data.cand).catch(() => {});
+      else viewCands.push(data.cand);
+    }
+  }
   // Fullscreen for every kind of player (the built-in controls of direct links hide while playing).
   // Fullscreen for direct links (their built-in controls hide while playing). YouTube, Vimeo and Twitch
   // have their own fullscreen button, so ours is hidden for those. The video itself goes fullscreen so

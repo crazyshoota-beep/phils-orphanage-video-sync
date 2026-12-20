@@ -39,7 +39,7 @@
           <a href="https://vimeo.com" target="_blank" rel="noopener" class="source vimeo" data-tip="vimeo.com links"><span class="src-mark vm"><svg viewBox="0 0 24 24"><path d="M5 8.5l1.2-1c1.4-1 2.6.2 3 2l1.2 5.3c.4 1.4.8 1.9 1.3 1.9.6 0 1.8-1.6 3-4 .9-1.9 0-3-1.8-2 .9-3.4 4.8-4.6 5.9-3.1.6.9.5 2.5-.6 4.7-1.9 3.8-4.6 7.2-6.9 7.2-1.6 0-2.4-1.5-3-3.6L7.4 11c-.4-1.4-.9-1.6-1.6-1.2z"/></svg></span>vimeo</a>
           <a href="https://soundcloud.com" target="_blank" rel="noopener" class="source soundcloud" data-tip="soundcloud.com track links"><span class="src-mark sc"><svg viewBox="0 0 24 24"><path d="M2 15.5h1v-3H2zm2 0h1v-5H4zm2 0h1V9H6zm2 0h1V8H8zm2 0h1V7.2c.5-.3 1.1-.4 1.7-.4 2.4 0 4.3 1.8 4.5 4.1a2.6 2.6 0 0 1 3.8 2.3 2.4 2.4 0 0 1-2.4 2.3z"/></svg></span>SoundCloud</a>
           <a href="https://www.twitch.tv" target="_blank" rel="noopener" class="source twitch" data-tip="twitch.tv channels (live) and twitch.tv/videos links"><span class="src-mark tw"><svg viewBox="0 0 24 24"><path d="M5 3L3.5 6.5V19H8v2.5h2.5L13 19h3.5L21 14.5V3zm14 10.5L16.5 16H12l-2.5 2.5V16H6V5h13zM14.5 7.5h2v5h-2zm-5 0h2v5h-2z"/></svg></span>Twitch</a>
-          <a href="https://x.com" target="_blank" rel="noopener" class="source xcom" data-tip="x.com posts with a video (not live streams)"><span class="src-mark xm"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.3L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8zm-1.1 16.2h1.7L7.4 4.7H5.6z"/></svg></span>X</a>
+          <a href="https://x.com" target="_blank" rel="noopener" class="source xcom" aria-label="X" data-tip="X (Twitter) posts with a video, not live streams"><span class="src-mark xm"><svg viewBox="0 0 24 24"><path d="M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.3L5.3 21H2.2l7.2-8.3L1.8 3h6.4l4.4 5.8zm-1.1 16.2h1.7L7.4 4.7H5.6z"/></svg></span></a>
           <span class="source direct" data-tip="mp4, mp3, wav, ogg, webm, m4a, flac"><span class="src-mark dl"><svg viewBox="0 0 24 24"><path d="M10.6 13.4a1 1 0 0 1 0-1.4l3-3a1 1 0 1 1 1.4 1.4l-3 3a1 1 0 0 1-1.4 0zM8.5 18.5a3.5 3.5 0 0 1-2.5-6l2.1-2.1 1.4 1.4-2.1 2.1a1.5 1.5 0 0 0 2.1 2.1l2.1-2.1 1.4 1.4-2.1 2.1a3.5 3.5 0 0 1-2.4 1.1zm7.4-4.9l-1.4-1.4 2.1-2.1a1.5 1.5 0 0 0-2.1-2.1l-2.1 2.1-1.4-1.4 2.1-2.1a3.5 3.5 0 0 1 5 5z"/></svg></span>Direct Link</span>
         </div>
       </form>
@@ -189,6 +189,11 @@
         <button id="unlock" class="unlock" hidden>Click to join the show</button>
         <button id="unmuteBtn" class="unmute-btn" hidden>🔇 Tap to unmute</button>
         <div id="tapHint" class="tap-hint" hidden>▶ Tap the video to start</div>
+        <div id="screenWrap" class="screen-wrap" hidden>
+          <video id="screenVid" class="screen-vid" playsinline autoplay></video>
+          <div class="screen-bar"><span class="screen-dot"></span><span id="screenWho"></span><span id="screenStatus" class="screen-status"></span><button type="button" id="screenFull" class="screen-btn" title="Fullscreen">⛶</button></div>
+          <button type="button" id="screenUnmute" class="unmute-btn screen-unmute" hidden>🔇 Tap to unmute</button>
+        </div>
       </div>
       <div class="below-player">
         <div class="titles">
@@ -201,6 +206,7 @@
           <button class="ctl toggle-ctl" id="btnLoopVideo" title="Replay this video when it ends">⟲ Loop video</button>
           <button class="ctl" id="btnResync" title="Snap back to the room's position">Resync</button>
             <button type="button" class="ctl" id="btnFull" title="Fullscreen">⛶ Fullscreen</button>
+          <button type="button" class="ctl" id="btnScreen" title="Share a tab, window or your whole screen with the room" hidden>🖥 Share screen</button>
           <button class="ctl" id="btnPip" title="Pop the video out into a floating window" hidden>⧉ PiP</button>
           <button class="ctl" id="btnEdit" title="Edit this room" hidden>✎ Edit room</button>
           <button class="ctl" id="btnLeave" title="Leave this room">Leave</button>

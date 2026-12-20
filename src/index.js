@@ -825,6 +825,8 @@ export class Room extends DurableObject {
       }
       // Stand-in controller when no warden/mod is online. Saved, so it survives the room going to sleep.
       this.tempId = (await this.ctx.storage.get("tempId")) || null;
+      // Screen sharing: { cid, uid, name } of the connection sharing right now, or null.
+      this.screen = (await this.ctx.storage.get("screen")) || null;
       this.chat = (await this.ctx.storage.get("chat")) || [];
       this.hostId = (await this.ctx.storage.get("hostId")) || null;
       this.settings = (await this.ctx.storage.get("settings")) || { hostOnly: false };
@@ -906,7 +908,7 @@ export class Room extends DurableObject {
     // Start fresh: if anyone opens this link again it's a brand-new everyday room.
     this.state = { kind: "youtube", videoId: null, url: null, ref: null, title: null, playing: false, position: 0, updatedAt: Date.now(), rate: 1 };
     this.queue = []; this.index = -1; this.chat = []; this.mods = []; this.bans = {}; this.roomName = "";
-    this.hostId = null; this.ownerId = null; this.tempId = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.accent = ""; this.code = null; this.iconV = 0; this.bgV = 0;
+    this.hostId = null; this.ownerId = null; this.tempId = null; this.screen = null; this.settings = {}; this.type = "temp"; this.theme = ""; this.accent = ""; this.code = null; this.iconV = 0; this.bgV = 0;
     if (wasPermanent && code) await this.env.REGISTRY.get(this.env.REGISTRY.idFromName("main")).removeRoom(code).catch(() => {});
   }
   // Everyday rooms: stay open while the warden or any mod is here; 5 minutes after the last one leaves, they close.
@@ -972,6 +974,21 @@ export class Room extends DurableObject {
       try { ws.close(4000, notice.type); } catch {}
     }
   }
+  socketByCid(cid) {
+    if (!cid) return null;
+    for (const s of this.ctx.getWebSockets()) {
+      const b = s.deserializeAttachment();
+      if (b && b.cid === cid && !b.kicked) return s;
+    }
+    return null;
+  }
+  async stopScreen(note) {
+    if (!this.screen) return;
+    this.screen = null;
+    await this.ctx.storage.put("screen", null);
+    this.broadcast(this.snapshot());
+    if (note) this.system(note);
+  }
   snapshot() {
     return {
       type: "state",
@@ -990,6 +1007,7 @@ export class Room extends DurableObject {
       bg: this.bgV && this.code ? `/api/img/${this.code}/bg?v=${this.bgV}` : (this.type === "official" && ROOM_ART[this.code] ? ROOM_ART[this.code].bg : null),
       serverTime: Date.now(),
       debug: this.debugOn(),
+      screen: this.screen ? { cid: this.screen.cid, uid: this.screen.uid, name: this.screen.name } : null,
     };
   }
   // Drop anyone whose device stopped checking in (closed tab, phone switched app or lost signal)
@@ -1176,8 +1194,11 @@ export class Room extends DurableObject {
       }
       const id = a.uid, name = a.name || "Orphan", color = a.color || "#c9b37e";
       const wasPresent = this.users().some((u) => u.id === id);
-      ws.serializeAttachment({ ...a, id, seen: Date.now() });
-      this.send(ws, { type: "welcome", you: id, chat: this.chat });
+      const cid = a.cid || crypto.randomUUID().slice(0, 12);
+      ws.serializeAttachment({ ...a, id, cid, seen: Date.now() });
+      this.send(ws, { type: "welcome", you: id, cid, chat: this.chat });
+      // The person sharing their screen reloaded or reconnected: that share is gone.
+      if (this.screen && this.screen.uid === id && !this.socketByCid(this.screen.cid)) await this.stopScreen(null);
       if (!wasPresent) this.system(`${name} wandered in.`);
       await this.ensureHost();
       await this.checkTempRoom();
@@ -1228,6 +1249,7 @@ export class Room extends DurableObject {
       case "seek": {
         if (!this.canControl(a)) return this.send(ws, this.snapshot());
         if (!this.mediaKey()) return;
+        if (msg.type === "play" && this.screen) { this.send(ws, { type: "error", text: "Someone's sharing their screen. Stop the share to go back to the playlist." }); return this.send(ws, this.snapshot()); }
         const pos = Number.isFinite(msg.position) ? Math.max(0, msg.position) : this.currentPosition();
         if (msg.type === "play") this.state.playing = true;
         if (msg.type === "pause") this.state.playing = false;
@@ -1236,6 +1258,34 @@ export class Room extends DurableObject {
         this.state.updatedAt = Date.now();
         await this.save("state");
         this.broadcast({ ...this.snapshot(), by: a.name, action: msg.type });
+        return;
+      }
+
+      case "screen_start": {
+        // Share screen: staff only (warden, mods, admins, or the stand-in when no staff are here).
+        if (!this.canControl(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can share their screen." });
+        if (this.screen && this.screen.cid !== a.cid && this.socketByCid(this.screen.cid)) return this.send(ws, { type: "error", text: `${this.screen.name} is already sharing their screen.` });
+        this.screen = { cid: a.cid, uid: a.id, name: a.name };
+        await this.ctx.storage.put("screen", this.screen);
+        // Pause the playlist while someone shares.
+        if (this.state.playing) { this.state.position = this.currentPosition(); this.state.playing = false; this.state.updatedAt = Date.now(); await this.save("state"); }
+        this.broadcast(this.snapshot());
+        this.system(`${a.name} is sharing their screen.`);
+        return;
+      }
+      case "screen_stop": {
+        if (!this.screen) return;
+        if (this.screen.cid !== a.cid && !this.canControl(a)) return;
+        await this.stopScreen(this.screen.cid === a.cid ? `${a.name} stopped sharing their screen.` : `${a.name} stopped ${this.screen.name}'s screen share.`);
+        return;
+      }
+      case "rtc": {
+        // Pass WebRTC set-up messages (offer / answer / connection details) between two connections in this room.
+        const to = this.socketByCid(String(msg.to || ""));
+        if (!to || msg.data === undefined) return;
+        const raw = JSON.stringify(msg.data);
+        if (raw.length > 60000) return;
+        this.send(to, { type: "rtc", from: a.cid, data: msg.data });
         return;
       }
 
@@ -1561,6 +1611,11 @@ export class Room extends DurableObject {
     const a = ws.deserializeAttachment();
     try { ws.close(1000, "bye"); } catch {}
     if (!a || !a.id || a.kicked) return;
+    if (this.screen && this.screen.cid === a.cid) {
+      ws.serializeAttachment({ ...a, kicked: true });
+      await this.stopScreen(`${a.name}'s screen share ended.`);
+      ws.serializeAttachment(a);
+    }
     // Is this person still connected in another tab?
     const still = this.ctx.getWebSockets().some((s) => s !== ws && s.deserializeAttachment()?.id === a.id);
     if (still) return;
