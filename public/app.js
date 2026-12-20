@@ -822,13 +822,18 @@ function startRoom(code, name, color) {
   };
 
   let fileWaiting = false;
+  // X blocks other websites from playing its videos directly, so those go through the site's own server.
+  function playableUrl(u) {
+    try { if (new URL(u).hostname === "video.twimg.com") return "/api/xmedia?u=" + encodeURIComponent(u); } catch {}
+    return u;
+  }
   const FILEP = {
     ready: () => true,
     duration: () => (isFinite(fileEl.duration) ? fileEl.duration : 0),
     getRate: () => fileEl.playbackRate || 1,
     setRate: (r) => { fileEl.playbackRate = r; },
     load(st, start, playing) {
-      fileEl.src = st.url;
+      fileEl.src = playableUrl(st.url);
       fileEl.currentTime = 0;
       const go = () => { try { fileEl.currentTime = start; } catch {} if (playing) FILEP.play(); };
       fileEl.addEventListener("loadedmetadata", go, { once: true });

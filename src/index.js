@@ -439,6 +439,22 @@ export default {
       return json({ ok: true });
     }
     // ---- Discord bot (slash commands) ----
+    // X (Twitter) videos: X refuses to let other websites play its newer videos directly,
+    // so the site passes them through itself. Only video.twimg.com files, with seeking (Range) support.
+    if (path === "/api/xmedia" && (request.method === "GET" || request.method === "HEAD")) {
+      let src;
+      try { src = new URL(url.searchParams.get("u") || ""); } catch {}
+      if (!src || src.protocol !== "https:" || src.hostname !== "video.twimg.com" || !/\.(mp4|m4a|webm)$/i.test(src.pathname)) return new Response("Not allowed", { status: 400 });
+      const h = { "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0" };
+      const range = request.headers.get("Range");
+      if (range) h.Range = range;
+      const r = await fetch(src.toString(), { method: request.method, headers: h, cf: { cacheEverything: true, cacheTtl: 86400 } });
+      const out = new Headers();
+      for (const k of ["content-type", "content-length", "content-range", "accept-ranges", "last-modified", "etag"]) { const v = r.headers.get(k); if (v) out.set(k, v); }
+      if (!out.has("accept-ranges")) out.set("accept-ranges", "bytes");
+      out.set("Cache-Control", "public, max-age=86400");
+      return new Response(r.body, { status: r.status, headers: out });
+    }
     if (path === "/api/discord/interactions" && request.method === "POST") return handleInteraction(request, env, url);
 
     // ---- permanent rooms (official + saved) ----
