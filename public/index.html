@@ -57,9 +57,11 @@
     <div class="account">
       <button id="avatarBtn" class="avatar-btn" title="Your account" aria-label="Your account"></button>
       <div id="accountMenu" class="menu" hidden>
-        <div class="menu-head"><span class="avatar" id="menuAvatar"></span><span id="menuName"></span></div>
+        <a href="/me?tab=account" class="menu-head" title="My Account"><span class="avatar" id="menuAvatar"></span><span id="menuName"></span></a>
+        <a href="/me?tab=account" id="menuAccount" hidden><svg viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12zm0 2c-3 0-9 1.5-9 4.5V21h18v-2.5c0-3-6-4.5-9-4.5z"/></svg>My Account</a>
         <a href="/me?tab=rooms"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>My Rooms</a>
         <a href="/me?tab=settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Settings</a>
+        <a href="/me?tab=admin" id="menuAdmin" hidden><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5zm0 4.2 1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z"/></svg>Admin</a>
         <a href="/me?tab=account" id="menuSignIn" hidden><svg viewBox="0 0 24 24"><path d="M11 7 9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5zm9 12h-8v2h8a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-8v2h8z"/></svg>Sign in / Create account</a>
         <a href="/api/auth/discord" id="menuDiscord" hidden><svg viewBox="0 0 24 24"><path d="M20 5.3A17 17 0 0 0 15.9 4l-.5 1a15.6 15.6 0 0 0-6.8 0l-.5-1A17 17 0 0 0 4 5.3 18 18 0 0 0 .9 17.5 17 17 0 0 0 6 20l1.1-1.7a11 11 0 0 1-1.7-.8l.4-.3a12 12 0 0 0 12.4 0l.4.3a11 11 0 0 1-1.7.8L18 20a17 17 0 0 0 5.1-2.5A18 18 0 0 0 20 5.3zM8.5 15c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm7 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Sign in with Discord</a>
         <button id="menuSignOut" hidden><svg viewBox="0 0 24 24"><path d="M10 17l1.4-1.4L8.8 13H20v-2H8.8l2.6-2.6L10 7l-5 5zM4 5h8V3H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8v-2H4z"/></svg>Sign out</button>

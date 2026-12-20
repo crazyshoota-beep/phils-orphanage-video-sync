@@ -98,6 +98,8 @@ function renderAccount() {
   $("#menuSignIn").hidden = !me.guest;
   $("#menuDiscord").hidden = !(me.guest && me.discordEnabled);
   $("#menuSignOut").hidden = me.guest;
+  $("#menuAccount").hidden = me.guest;
+  $("#menuAdmin").hidden = !me.isAdmin;
 }
 $("#avatarBtn").addEventListener("click", (e) => { e.stopPropagation(); $("#accountMenu").hidden = !$("#accountMenu").hidden; });
 document.addEventListener("click", (e) => { if (!$("#accountMenu").contains(e.target)) $("#accountMenu").hidden = true; });
