@@ -793,7 +793,7 @@ function startRoom(code, name, color) {
                 return;
               }
               // A pause nobody tapped for (phone stopped it, tab in background...) must not pause the room.
-              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500) { dbg("ignored untapped pause"); return; }
+              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500 && !(document.fullscreenElement || document.webkitFullscreenElement)) { dbg("ignored untapped pause"); return; }
               if (e.data === YT.PlayerState.PLAYING) $("#unlock").hidden = true;
               const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
             },
@@ -1013,6 +1013,7 @@ function startRoom(code, name, color) {
   const playerFor = (st) => ({ file: FILEP, vimeo: VIMEOP, soundcloud: SCP, twitch: TWP }[st && st.kind] || YTP);
 
   function showPlayer(kind) {
+    $("#btnFull").hidden = !(kind === "file" || kind === "soundcloud");
     $("#ytWrap").hidden = kind !== "youtube";
     fileEl.hidden = kind !== "file";
     $("#vimeoHost").hidden = kind !== "vimeo";
@@ -1059,6 +1060,8 @@ function startRoom(code, name, color) {
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
+    // Gave up restarting this player (blocked, or waiting for a tap)? Don't keep nudging its bar along.
+    const givenUp = state.playing && !(st === "playing" || st === "buffering") && playTries >= 2 && !force;
     // The room's spot can't be past the end of the video/song. If it is (e.g. the room's clock ran on while
     // nobody was watching), treat it as finished instead of trying to play beyond the end.
     const dur = P.duration ? P.duration() : 0;
@@ -1068,7 +1071,7 @@ function startRoom(code, name, color) {
     }
     // A video sitting at its end can't go any further: don't keep seeking it towards a time past the end.
     const atEnd = st === "ended" && exp >= cur - 0.5;
-    if (!isLive(state) && !atEnd && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
+    if (!isLive(state) && !atEnd && !givenUp && Math.abs(cur - exp) > tolerance && (force || st !== "buffering")) {
       dbg(`resync seek ${cur.toFixed(1)} -> ${exp.toFixed(1)}`);
       lastResyncAt = performance.now(); preResyncPos = cur;
       suppress();
@@ -1168,7 +1171,8 @@ function startRoom(code, name, color) {
         const healthy = playTries === 0 && $("#tapHint").hidden && !ytAutoMuted && !undoingResync;
         // A snap straight back to where it was just before we moved it is the player undoing our move
         // (phones do this with paused YouTube videos) - never pass that on, even right after a tap.
-        if (!undoingResync && (now - ytTapAt < 8000 || healthy || document.pictureInPictureElement)) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
+        const fullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        if (!undoingResync && (now - ytTapAt < 8000 || healthy || fullscreen || document.pictureInPictureElement)) { dbg(`slider moved ${(cur - jump).toFixed(1)} -> ${cur.toFixed(1)}`); userAction("seek", cur); return; }
         dbg(undoingResync ? `ignored snap-back to ${cur.toFixed(1)} (player undoing a resync)` : `ignored untouched jump to ${cur.toFixed(1)}`);
         if (undoingResync) {
           // Put it straight back on the room's spot and keep watching for further snap-backs.
@@ -1810,18 +1814,18 @@ function startRoom(code, name, color) {
   $("#btnNext").onclick = () => send({ type: "next" });
   $("#btnResync").onclick = () => applyState(true);
   // Fullscreen for every kind of player (the built-in controls of direct links hide while playing).
+  // Fullscreen for direct links (their built-in controls hide while playing). YouTube, Vimeo and Twitch
+  // have their own fullscreen button, so ours is hidden for those. The video itself goes fullscreen so
+  // its normal play bar and exit button keep working.
+  const inFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
   $("#btnFull").onclick = async () => {
-    const frame = document.querySelector(".player-frame");
     try {
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
-        await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
-      } else if (frame.requestFullscreen) {
-        await frame.requestFullscreen();
-      } else if (frame.webkitRequestFullscreen) {
-        frame.webkitRequestFullscreen();
-      } else if (current === FILEP && fileEl.webkitEnterFullscreen) {
-        fileEl.webkitEnterFullscreen(); // older iPhones only allow the video itself to go fullscreen
-      } else toast("This browser doesn't allow fullscreen here.");
+      if (inFullscreen()) { await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen()); return; }
+      const el = current === FILEP ? fileEl : document.querySelector(".player-frame");
+      if (el.requestFullscreen) await el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else if (el.webkitEnterFullscreen) el.webkitEnterFullscreen(); // older iPhones: the video itself only
+      else toast("This browser doesn't allow fullscreen here.");
     } catch { toast("This browser doesn't allow fullscreen here."); }
   };
   $("#btnPip").onclick = async () => {
