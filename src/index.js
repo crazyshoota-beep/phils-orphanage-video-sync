@@ -105,6 +105,51 @@ const OFFICIAL_ROOMS = [
 ];
 // Name for a direct link: the file's own name if it's a real name ("Holiday video.mp4"),
 // otherwise "Direct link: website" (most direct links are long random codes).
+// X (Twitter) posts: find the video file behind a post so it can be played (and synced) like a direct link.
+// Tries X's embed data first, then the fxtwitter API as a backup. Returns {url, title, thumb} or {error}.
+async function resolveXVideo(id, n) {
+  const pick = (variants) => {
+    const mp4 = (variants || []).filter((v) => /mp4/i.test(v.content_type || v.type || "") && (v.url || v.src));
+    mp4.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+    return mp4.length ? mp4[0].url || mp4[0].src : null;
+  };
+  const tidy = (name, handle, text) => {
+    let t = String(text || "").replace(/https?:\/\/t\.co\/\S+/g, "").replace(/\s+/g, " ").trim();
+    if (t.length > 90) t = t.slice(0, 88).trimEnd() + "…";
+    const who = name || (handle ? "@" + handle : "X");
+    return t ? `${who} on X: ${t}` : `X video by ${handle ? "@" + handle : who}`;
+  };
+  let sawPost = false;
+  try {
+    const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+    const r = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`, { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (r.ok) {
+      const d = await r.json();
+      if (d && d.__typename !== "TweetTombstone") {
+        sawPost = true;
+        const vids = (d.mediaDetails || []).filter((m) => m.type === "video" || m.type === "animated_gif");
+        const m = vids[Math.min(n, vids.length - 1)] || vids[0];
+        const url = m ? pick(m.video_info && m.video_info.variants) : d.video ? pick(d.video.variants) : null;
+        if (url) return { url, title: tidy(d.user && d.user.name, d.user && d.user.screen_name, d.text), thumb: (m && m.media_url_https) || (d.video && d.video.poster) || null };
+      }
+    }
+  } catch {}
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/status/${id}`, { headers: { "User-Agent": "PhilsOrphanageVideoSync/1.0" } });
+    if (r.ok) {
+      const d = await r.json();
+      const t = d && d.tweet;
+      if (t) {
+        sawPost = true;
+        const vids = ((t.media && t.media.videos) || []).filter((v) => v.url);
+        const v = vids[Math.min(n, vids.length - 1)] || vids[0];
+        if (v) return { url: v.url, title: tidy(t.author && t.author.name, t.author && t.author.screen_name, t.text), thumb: v.thumbnail_url || null };
+      }
+    }
+  } catch {}
+  return { error: sawPost ? "That X post doesn't have a video in it." : "Couldn't get that X video. The post may be private, age-restricted or deleted." };
+}
+
 function directTitle(u) {
   let file = "";
   try { file = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || ""); } catch {}
@@ -1217,6 +1262,14 @@ export class Room extends DurableObject {
           if (!m) return this.send(ws, { type: "error", text: "That Twitch link doesn't look right." });
           const [t, v] = ref.split(":");
           item = { kind, ref, title: t === "channel" ? `${v} on Twitch (live)` : `Twitch video ${v}`, addedBy: a.name, addedById: a.id };
+        } else if (kind === "x") {
+          // X (Twitter) post: play the video file behind it, so it syncs like a direct link.
+          const id = String(msg.ref || "");
+          if (!/^\d{5,25}$/.test(id)) return this.send(ws, { type: "error", text: "That X link doesn't look right." });
+          const n = Math.max(0, Math.min(3, (msg.n | 0) - 1));
+          const v = await resolveXVideo(id, n);
+          if (v.error) return this.send(ws, { type: "error", text: v.error });
+          item = { kind: "file", url: v.url, title: v.title, thumb: v.thumb || undefined, source: "x", xRef: id, named: true, addedBy: a.name, addedById: a.id };
         } else if (msg.url) {
           // Direct link to a media file (mp4, mp3, webm...): everyone's browser plays it itself.
           const url = String(msg.url).trim();

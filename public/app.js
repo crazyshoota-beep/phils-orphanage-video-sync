@@ -1716,6 +1716,11 @@ function startRoom(code, name, color) {
       const c = u.pathname.match(/^\/([A-Za-z0-9_]{3,25})\/?$/);
       if (c) return { kind: "twitch", ref: "channel:" + c[1].toLowerCase() };
     }
+    if (/^((mobile\.)?(x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com)$/.test(host)) {
+      const m = u.pathname.match(/\/status(?:es)?\/(\d{5,25})(?:\/video\/(\d))?/);
+      if (m) return { kind: "x", ref: m[1], n: m[2] ? +m[2] : 1 };
+      if (/\/i\/broadcasts\//.test(u.pathname)) return { kind: "xlive" };
+    }
     if (/^https?:\/\/\S+$/i.test(s)) return { kind: "file", url: s };
     return null;
   }
@@ -1732,7 +1737,8 @@ function startRoom(code, name, color) {
   }
   async function addVideo(mode) {
     const media = parseMedia($("#urlInput").value);
-    if (!media) return toast("Paste a YouTube, Vimeo, SoundCloud or Twitch link, or a direct link to a media file.");
+    if (!media) return toast("Paste a YouTube, Vimeo, SoundCloud, Twitch or X link, or a direct link to a media file.");
+    if (media.kind === "xlive") return toast("X live streams can't be synced, sorry. X videos in posts work.");
     if (media.kind === "file" && isTemporaryLink(media.url)) {
       const yt = /googlevideo\.com/i.test(media.url);
       const ok = await askBox(

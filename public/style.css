@@ -655,3 +655,6 @@ a.menu-head:hover { background: rgba(255,255,255,0.05); }
   .room-head #copyLink { padding: 5px 10px; font-size: 12px; }
   .room-head #copyLink svg { width: 14px; height: 14px; }
 }
+.src-mark.xm { background: #000; border: 1px solid #444; }
+.source.xcom { color: #e7e9ea; font-weight: 700; }
+@media (min-width: 761px) { .sources { gap: 18px; padding: 16px 14px; } }
