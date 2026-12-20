@@ -1436,11 +1436,9 @@ function startRoom(code, name, color) {
     // settings panel bits
     $("#openPlayback").checked = !!settings.openPlayback;
     $("#openPlayback").disabled = !isTop();
-    $("#anyoneShares").checked = !!settings.anyoneShares;
-    $("#anyoneShares").disabled = !isTop();
     $("#closeRoom").hidden = !canManage();
     $("#closeRoom").textContent = roomType === "temp" ? "Close room" : "Delete room";
-    const canShare = isStaff() || !!settings.anyoneShares;
+    const canShare = true; // everyone can share a room
     $("#copyLink").hidden = !canShare;
     $("#emptyInvite").hidden = !canShare;
     if (!canShare) $("#sharePop").hidden = true;
@@ -1852,7 +1850,6 @@ function startRoom(code, name, color) {
     const msg = roomType === "temp" ? "Close this room for everyone? Everyone in it will be removed." : "Delete this permanent room? Everyone is removed and its playlist is wiped for good.";
     askBox(roomType === "temp" ? "Close room?" : "Delete room?", msg, roomType === "temp" ? "Close room" : "Delete room").then((ok) => ok && send({ type: "close_room" }));
   };
-  $("#anyoneShares").addEventListener("change", (e) => send({ type: "settings", anyoneShares: e.target.checked }));
   // ---- Invite / share ----
   const sharePop = $("#sharePop");
   const link = `${location.origin}/r/${code}`;
