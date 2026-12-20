@@ -793,7 +793,9 @@ function startRoom(code, name, color) {
                 return;
               }
               // A pause nobody tapped for (phone stopped it, tab in background...) must not pause the room.
-              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytTapAt > 2500 && !(document.fullscreenElement || document.webkitFullscreenElement)) { dbg("ignored untapped pause"); return; }
+              // A phone stopping the video by itself only ever happens right after we start it, so only a pause
+              // within a few seconds of our own "play" (with no tap seen) is second-guessed. Any other pause is real.
+              if (e.data === YT.PlayerState.PAUSED && state && state.playing && performance.now() - ytPlayAt < 3000 && performance.now() - ytTapAt > 2500) { dbg("ignored untapped pause (just after we started it)"); return; }
               if (e.data === YT.PlayerState.PLAYING) $("#unlock").hidden = true;
               const s = YT_STATE()[e.data]; if (s) notify(YTP, s);
             },
@@ -1013,7 +1015,7 @@ function startRoom(code, name, color) {
   const playerFor = (st) => ({ file: FILEP, vimeo: VIMEOP, soundcloud: SCP, twitch: TWP }[st && st.kind] || YTP);
 
   function showPlayer(kind) {
-    $("#btnFull").hidden = !(kind === "file" || kind === "soundcloud");
+    $("#btnFull").hidden = kind !== "file"; // backup only: other players have their own fullscreen
     $("#ytWrap").hidden = kind !== "youtube";
     fileEl.hidden = kind !== "file";
     $("#vimeoHost").hidden = kind !== "vimeo";
