@@ -1178,6 +1178,19 @@ export class Room extends DurableObject {
         return;
       }
 
+      case "rate": {
+        // Playback speed (0.25x - 2x), shared by everyone. Resets to normal when the video changes.
+        if (!this.canControl(a)) return this.send(ws, this.snapshot());
+        if (!this.mediaKey()) return;
+        const rate = Math.min(2, Math.max(0.25, Number(msg.rate) || 1));
+        this.state.position = Number.isFinite(msg.position) ? Math.max(0, msg.position) : this.currentPosition();
+        this.state.rate = rate;
+        this.state.updatedAt = Date.now();
+        await this.save("state");
+        this.broadcast({ ...this.snapshot(), by: a.name, action: "speed" });
+        return;
+      }
+
       case "load": // play now
       case "queue_add": {
         if (!this.canAdd(a)) return this.send(ws, { type: "error", text: "Only the warden and mods can add videos." });

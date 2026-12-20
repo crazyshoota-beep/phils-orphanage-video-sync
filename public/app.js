@@ -651,6 +651,7 @@ function startRoom(code, name, color) {
         break;
       case "state":
         remoteDebug = !!m.debug;
+        if (m.action === "speed" && m.by && m.state) toast(`${m.by} set the speed to ${m.state.rate}×`);
         dbg(`GOT ${m.state && m.state.playing ? "PLAYING" : "paused"} @${m.state ? (+m.state.position).toFixed(1) : "-"}${m.by ? " by " + m.by + " (" + m.action + ")" : ""}`);
         state = m.state; queue = m.queue; curIndex = typeof m.index === "number" ? m.index : -1; hostId = m.hostId; settings = m.settings;
         roomName = m.roomName || "";
@@ -775,6 +776,7 @@ function startRoom(code, name, color) {
               ytPlayer.seekTo(start, true);
               if (playing) { ytPlayAt = performance.now(); ytPlayer.playVideo(); } else ytStartPeek(start);
             },
+            onPlaybackRateChange: (e) => { if (current === YTP) onRateChange(e.data); },
             onStateChange: (e) => {
               ytState = e.data;
               dbg(`YT ${({"-1":"unstarted",0:"ended",1:"PLAYING",2:"paused",3:"buffering",5:"cued"})[e.data] || e.data}${ytPeek ? " (peek)" : ""} t=${(ytPlayer.getCurrentTime() || 0).toFixed(1)}`);
@@ -806,6 +808,8 @@ function startRoom(code, name, color) {
     },
     status: () => (!ytReadyFlag ? "idle" : ytPeek ? "paused" : YT_STATE()[ytPlayer.getPlayerState()] || "idle"),
     duration: () => { try { return ytReadyFlag ? ytPlayer.getDuration() || 0 : 0; } catch { return 0; } },
+    getRate: () => { try { return ytReadyFlag ? ytPlayer.getPlaybackRate() || 1 : 1; } catch { return 1; } },
+    setRate: (r) => { try { if (ytReadyFlag) ytPlayer.setPlaybackRate(r); } catch {} },
     time: () => (!ytReadyFlag ? 0 : ytPeek ? ytPeek.at : ytPlayer.getCurrentTime() || 0),
     seek: (t) => { if (!ytReadyFlag) return; if (ytPeek) ytPeek.at = t; ytPlayer.seekTo(t, true); },
     play: () => { if (ytReadyFlag) { ytEndPeek(false); ytPlayAt = performance.now(); ytPlayer.playVideo(); } },
@@ -817,6 +821,8 @@ function startRoom(code, name, color) {
   const FILEP = {
     ready: () => true,
     duration: () => (isFinite(fileEl.duration) ? fileEl.duration : 0),
+    getRate: () => fileEl.playbackRate || 1,
+    setRate: (r) => { fileEl.playbackRate = r; },
     load(st, start, playing) {
       fileEl.src = st.url;
       fileEl.currentTime = 0;
@@ -842,6 +848,7 @@ function startRoom(code, name, color) {
   fileEl.addEventListener("waiting", () => { fileWaiting = true; });
   fileEl.addEventListener("pause", () => { if (current === FILEP && !fileEl.ended) onMediaState("paused"); });
   fileEl.addEventListener("ended", () => { if (current === FILEP) onMediaState("ended"); });
+  fileEl.addEventListener("ratechange", () => { if (current === FILEP) onRateChange(fileEl.playbackRate); });
   fileEl.addEventListener("error", () => {
     if (current === FILEP && fileEl.getAttribute("src")) toast("That link couldn't be played. It needs to point straight at a media file (mp4, webm, mp3…).");
   });
@@ -1044,6 +1051,11 @@ function startRoom(code, name, color) {
     // A YouTube player that hasn't finished starting up (e.g. a tab sitting in the background) can't be
     // steered yet: leave it alone instead of retrying every couple of seconds.
     if (P === YTP && !ytReadyFlag) return;
+    // Everyone plays at the room's speed.
+    if (P.getRate && P.setRate) {
+      const want = state.rate || 1;
+      if (Math.abs(P.getRate() - want) > 0.01) { rateSetAt = performance.now(); P.setRate(want); dbg(`speed set to ${want}x`); }
+    }
     const st = P.status();
     const cur = P.time();
     const tolerance = state.playing ? 1.0 : 0.4;
@@ -1077,6 +1089,19 @@ function startRoom(code, name, color) {
   }
 
   // Called by either player when its state changes.
+  // Someone changed the speed in the player's own settings (e.g. YouTube's 0.5x / 2x).
+  let rateSetAt = 0;
+  function onRateChange(r) {
+    if (!mediaKey(state) || !r) return;
+    const want = state.rate || 1;
+    if (Math.abs(r - want) < 0.01) return;
+    if (performance.now() - rateSetAt < 1500) return; // that was us applying the room's speed
+    if (!canControl()) { noControlToast(); rateSetAt = performance.now(); current && current.setRate && current.setRate(want); return; }
+    dbg(`speed changed to ${r}x`);
+    const pos = current ? current.time() : expected();
+    state.rate = r; state.position = pos; state.updatedAt = serverNow();
+    send({ type: "rate", rate: r, position: pos });
+  }
   function onMediaState(st) {
     dbg(`media ${st}${suppressed() ? " (suppressed)" : ""}`);
     // Some players (SoundCloud) say "paused" a moment before "finished" at the end of a track. A pause in the
