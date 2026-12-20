@@ -1188,6 +1188,8 @@ export class Room extends DurableObject {
         this.state.updatedAt = Date.now();
         await this.save("state");
         this.broadcast({ ...this.snapshot(), by: a.name, action: "speed" });
+        // Also logged in the chat so there's a record of it.
+        this.system(rate === 1 ? `${a.name} set the speed back to normal.` : `${a.name} set the speed to ${rate}×.`);
         return;
       }
 
