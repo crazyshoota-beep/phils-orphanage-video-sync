@@ -644,3 +644,6 @@ body.dragging-card, body.dragging-card * { cursor: grabbing !important; user-sel
 /* Chat never scrolls sideways: long words/links wrap onto the next line */
 .chat-log { overflow-x: hidden; }
 .chat-log li, .chat-log li * { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+/* Fullscreen: the player fills the screen */
+.player-frame:fullscreen { width: 100vw; height: 100vh; max-width: none; border-radius: 0; border: 0; background: #000; }
+.player-frame:fullscreen > iframe, .player-frame:fullscreen > video, .player-frame:fullscreen > div:not([hidden]) { width: 100%; height: 100%; }

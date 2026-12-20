@@ -1694,6 +1694,7 @@ function startRoom(code, name, color) {
     try {
       const u = new URL(url);
       if (/(^|\.)googlevideo\.com$/i.test(u.hostname)) return true;
+      if (/(^|\.)(fbcdn\.net|cdninstagram\.com)$/i.test(u.hostname) && (u.searchParams.has("oe") || u.searchParams.has("_nc_ht"))) return true;
       const q = u.searchParams;
       return ["expire", "expires", "Expires", "X-Amz-Expires", "exp"].some((k) => q.has(k)) || q.has("Signature") || q.has("X-Amz-Signature");
     } catch { return false; }
@@ -1707,7 +1708,9 @@ function startRoom(code, name, color) {
         "This is a temporary link",
         yt
           ? "That's a YouTube video-file link. It stops working after a few hours and often only works on the device that copied it, so others may not be able to watch. Use the normal YouTube link instead: the address bar (youtube.com/watch?v=…) or the Share button under the video."
-          : "That link has an expiry time built in. It will probably stop working after a few hours, and others may not be able to play it.",
+          : /fbcdn\.net|cdninstagram\.com/i.test(media.url)
+            ? "That's a Facebook/Instagram video-file link. It stops working after a while and may only work for the person who copied it. If the video is also on YouTube, use the YouTube link instead."
+            : "That link has an expiry time built in. It will probably stop working after a few hours, and others may not be able to play it.",
         "Add anyway"
       );
       if (!ok) return;
@@ -1781,6 +1784,21 @@ function startRoom(code, name, color) {
   };
   $("#btnNext").onclick = () => send({ type: "next" });
   $("#btnResync").onclick = () => applyState(true);
+  // Fullscreen for every kind of player (the built-in controls of direct links hide while playing).
+  $("#btnFull").onclick = async () => {
+    const frame = document.querySelector(".player-frame");
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
+      } else if (frame.requestFullscreen) {
+        await frame.requestFullscreen();
+      } else if (frame.webkitRequestFullscreen) {
+        frame.webkitRequestFullscreen();
+      } else if (current === FILEP && fileEl.webkitEnterFullscreen) {
+        fileEl.webkitEnterFullscreen(); // older iPhones only allow the video itself to go fullscreen
+      } else toast("This browser doesn't allow fullscreen here.");
+    } catch { toast("This browser doesn't allow fullscreen here."); }
+  };
   $("#btnPip").onclick = async () => {
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
