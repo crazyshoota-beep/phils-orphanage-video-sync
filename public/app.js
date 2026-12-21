@@ -853,17 +853,37 @@ function startRoom(code, name, color) {
     time: () => fileEl.currentTime || 0,
     seek: (t) => { try { fileEl.currentTime = t; } catch {} },
     play: () => {
+      fileOwnPlayAt = performance.now();
       const p = fileEl.play();
       if (p && p.catch) p.catch((err) => { if (err && err.name === "NotAllowedError") { activated = false; $("#unlock").hidden = false; } });
     },
     pause: () => fileEl.pause(),
     stop: () => { fileEl.pause(); fileEl.removeAttribute("src"); fileEl.load(); },
   };
+  // A phone can keep restarting a video on its own (e.g. a page brought back from the background where the
+  // video had been playing). If the room is paused, nobody here pressed play and the site didn't start it,
+  // and it keeps happening, reload just the video, paused at the right spot (what a page refresh does).
+  let fileOwnPlayAt = -1e9, fileSelfStarts = [];
+  fileEl.addEventListener("play", () => {
+    if (current !== FILEP || !state || state.playing) return;
+    const now = performance.now();
+    if (now - fileOwnPlayAt < 1500 || now - fileScrubAt < 1500 || !suppressed()) return; // ours, a drag, or a real press
+    fileSelfStarts = fileSelfStarts.filter((t) => now - t < 10000);
+    fileSelfStarts.push(now);
+    dbg(`video started by itself (${fileSelfStarts.length})`);
+    if (fileSelfStarts.length >= 3) {
+      fileSelfStarts = [];
+      dbg("video keeps starting by itself -> reloading it");
+      suppress();
+      FILEP.load(state, expected(), false);
+    }
+  });
   fileEl.addEventListener("playing", () => { fileWaiting = false; if (current === FILEP) onMediaState("playing"); });
   fileEl.addEventListener("waiting", () => { fileWaiting = true; });
   // Dragging a direct link's bar: the browser pauses the video while you drag and starts it again when you
   // let go. That's a seek, not someone pressing Pause then Play, so wait a moment before treating a pause as real.
   let fileScrubAt = -1e9, fileUserSeek = false, fileSeekSendT = null, filePauseAt = -1e9;
+  // (fileOwnPlayAt / fileSelfStarts are declared above)
   fileEl.addEventListener("seeking", () => { if (current === FILEP && !suppressed()) { fileScrubAt = performance.now(); fileUserSeek = true; } });
   fileEl.addEventListener("pause", () => {
     if (current !== FILEP || fileEl.ended) return;
