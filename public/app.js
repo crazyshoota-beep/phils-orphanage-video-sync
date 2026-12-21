@@ -620,7 +620,7 @@ function startRoom(code, name, color) {
   }
   setInterval(() => { if (dbgOut.length && ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "dbg", lines: dbgOut.splice(0, 60) })); } }, 1500);
   function send(m) {
-    if (m.type !== "ping" && m.type !== "dbg" && m.type !== "debug_on") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
+    if (m.type !== "ping" && m.type !== "dbg" && m.type !== "debug_on" && m.type !== "rtc") dbg(`SEND ${m.type}${m.position != null ? " @" + (+m.position).toFixed(1) : ""}`);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
   }
   // Check in every 10s. The timer runs in a tiny worker because browsers slow down timers in background tabs,
@@ -861,7 +861,34 @@ function startRoom(code, name, color) {
   };
   fileEl.addEventListener("playing", () => { fileWaiting = false; if (current === FILEP) onMediaState("playing"); });
   fileEl.addEventListener("waiting", () => { fileWaiting = true; });
-  fileEl.addEventListener("pause", () => { if (current === FILEP && !fileEl.ended) onMediaState("paused"); });
+  // Dragging a direct link's bar: the browser pauses the video while you drag and starts it again when you
+  // let go. That's a seek, not someone pressing Pause then Play, so wait a moment before treating a pause as real.
+  let fileScrubAt = -1e9, fileUserSeek = false, fileSeekSendT = null, filePauseAt = -1e9;
+  fileEl.addEventListener("seeking", () => { if (current === FILEP && !suppressed()) { fileScrubAt = performance.now(); fileUserSeek = true; } });
+  fileEl.addEventListener("pause", () => {
+    if (current !== FILEP || fileEl.ended) return;
+    if (suppressed()) return onMediaState("paused"); // ours: logged and ignored as usual
+    filePauseAt = performance.now();
+    setTimeout(() => {
+      if (current !== FILEP || !fileEl.paused || fileEl.ended) return;
+      if (fileEl.seeking || performance.now() - fileScrubAt < 700) { dbg("pause was a slider drag"); return; }
+      onMediaState("paused");
+    }, 350);
+  });
+  fileEl.addEventListener("seeked", () => {
+    if (current !== FILEP || !fileUserSeek) return; // only drags by the person here, not the site's own seeks
+    fileUserSeek = false;
+    // A drag fires lots of little seeks: tell the room once the bar has stopped moving for a moment.
+    clearTimeout(fileSeekSendT);
+    fileSeekSendT = setTimeout(() => {
+      if (current !== FILEP || fileEl.seeking) return;
+      const cur = fileEl.currentTime;
+      if (Math.abs(cur - expected()) < 0.6) return;
+      lastCur = cur;
+      dbg(`slider moved -> ${cur.toFixed(1)}`);
+      userAction("seek", cur);
+    }, 250);
+  });
   fileEl.addEventListener("ended", () => { if (current === FILEP) onMediaState("ended"); });
   fileEl.addEventListener("ratechange", () => { if (current === FILEP) onRateChange(fileEl.playbackRate); });
   fileEl.addEventListener("error", () => {
@@ -1062,6 +1089,10 @@ function startRoom(code, name, color) {
       lastCur = null;
       return;
     }
+    // Someone is dragging a direct link's bar right now: leave the video completely alone (no seeking it back,
+    // no restarting it). Letting go sends the new spot to everyone.
+    // (Also hold off for the split second after a pause, while we work out whether it was a drag.)
+    if (P === FILEP && (fileEl.seeking || performance.now() - fileScrubAt < 1200 || performance.now() - filePauseAt < 450)) return;
     // A tab in the background doesn't steer its player (it catches up the moment it's shown again).
     if (document.hidden && !force) return;
     // A YouTube player that hasn't finished starting up (e.g. a tab sitting in the background) can't be
@@ -1172,6 +1203,7 @@ function startRoom(code, name, color) {
     // While a just-made jump is settling (suppressed) only a big move can be a person dragging the slider;
     // small wobbles then are the player settling. Outside that, any move counts.
     const settling = suppressed();
+    if (current === FILEP && (fileEl.seeking || now - fileScrubAt < 1500)) { lastCur = cur; return; } // the seeked handler deals with drags
     if (!isLive(state) && lastCur !== null && now - lastSent > 800) {
       const jump = cur - lastCur - (advancing ? dt : 0);
       const thr = settling ? 5 : advancing ? 1.5 : 0.5; // when paused, any slider move counts
@@ -1910,10 +1942,18 @@ function startRoom(code, name, color) {
   function askToWatch(cid) {
     viewFrom = cid;
     $("#screenStatus").textContent = "connecting…";
-    const ask = () => { if (viewFrom === cid && !(viewPc && viewPc.connectionState === "connected")) send({ type: "rtc", to: cid, data: { want: true } }); };
+    // Ask once. Only ask again if the sharer never answered, or the connection got stuck - asking again
+    // throws away the connection being built, so never while one is still on its way.
+    let askedAt = performance.now();
+    const ask = () => { askedAt = performance.now(); send({ type: "rtc", to: cid, data: { want: true } }); };
     ask();
     clearInterval(viewAskTimer);
-    viewAskTimer = setInterval(ask, 6000);
+    viewAskTimer = setInterval(() => {
+      if (viewFrom !== cid) return;
+      const st = viewPc ? viewPc.connectionState : "none";
+      if (st === "connected") return;
+      if ((st === "none" && performance.now() - askedAt > 8000) || (st !== "none" && performance.now() - askedAt > 25000)) { dbg(`screen view: asking again (${st})`); ask(); }
+    }, 2000);
   }
   function closeViewer() {
     clearInterval(viewAskTimer); viewAskTimer = null;
